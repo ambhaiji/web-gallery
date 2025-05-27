@@ -1,0 +1,55 @@
+.media-item {
+  width: 100%; /* Takes full width of its container in the grid column */
+  display: block; /* Remove extra space below if it's an inline-block */
+  border-radius: 8px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+  overflow: hidden; /* Ensures content (image/video) respects border-radius */
+  background-color: #fff; /* White background for the card */
+  transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+  margin-bottom: 1em; /* This was in media-grid-item-wrapper, ensure spacing is consistent */
+}
+
+.media-item:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.15);
+}
+
+.media-item img,
+.media-item video {
+  width: 100%;
+  height: auto; /* Maintain aspect ratio */
+  display: block; /* Remove extra space below img/video */
+  object-fit: cover; /* Fallback, but height:auto should handle aspect ratio */
+}
+
+.media-item-error,
+.media-item-unsupported {
+  width: 100%;
+  height: 150px; /* Fixed height for error/unsupported messages */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 10px;
+  border: 1px dashed #ccc;
+  border-radius: 8px;
+  background-color: #f9f9f9;
+  color: #777;
+  font-size: 0.9em;
+  text-align: center;
+  margin-bottom: 1em; /* Consistent with .media-item margin */
+}
+
+.media-item-error p,
+.media-item-unsupported p {
+  margin: 0;
+  word-break: break-word;
+}
+
+.media-item-video-fallback-text {
+  font-size: 0.8em;
+  color: #555;
+  padding: 5px;
+  text-align: center;
+  word-break: break-word;
+}

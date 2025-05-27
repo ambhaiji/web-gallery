@@ -1,0 +1,40 @@
+.media-grid {
+  /* Using CSS Columns for masonry-like effect */
+  column-count: 4; /* Default number of columns for larger screens */
+  column-gap: 1em; /* Space between columns */
+  padding: 1em; /* Padding around the grid */
+}
+
+.media-grid-item-wrapper {
+  break-inside: avoid-column; /* Prevents items from breaking across columns */
+  margin-bottom: 1em; /* Space below each item */
+  display: inline-block; /* Important for column layout */
+  width: 100%; /* Ensure it takes full width of the column */
+}
+
+/* Responsive adjustments for column count */
+@media (max-width: 1200px) {
+  .media-grid {
+    column-count: 3;
+  }
+}
+
+@media (max-width: 900px) {
+  .media-grid {
+    column-count: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .media-grid {
+    column-count: 1;
+  }
+}
+
+.media-grid p { /* Styling for "No media files" message */
+  text-align: center;
+  width: 100%;
+  color: #6c757d;
+  font-size: 1.1em;
+  padding: 20px;
+}
