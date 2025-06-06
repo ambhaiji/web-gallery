@@ -1,31 +1,37 @@
 .media-grid {
   /* Using CSS Columns for masonry-like effect */
-  column-count: 4; /* Default number of columns for larger screens */
-  column-gap: 1em; /* Space between columns */
-  padding: 1em; /* Padding around the grid */
+  column-count: 3; /* Default number of columns for larger screens */
+  column-gap: 16px; /* Space between columns */
+  padding: 16px; /* Padding around the grid */
+  width: 100%;
+  box-sizing: border-box;
 }
 
-.media-grid-item-wrapper {
-  break-inside: avoid-column; /* Prevents items from breaking across columns */
-  margin-bottom: 1em; /* Space below each item */
-  display: inline-block; /* Important for column layout */
-  width: 100%; /* Ensure it takes full width of the column */
+.media-item {
+  break-inside: avoid;
+  margin-bottom: 16px;
+  page-break-inside: avoid;
+  display: inline-block;
+  width: 100%;
+}
+
+.media-item img,
+.media-item video {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  object-fit: cover;
 }
 
 /* Responsive adjustments for column count */
 @media (max-width: 1200px) {
   .media-grid {
-    column-count: 3;
-  }
-}
-
-@media (max-width: 900px) {
-  .media-grid {
     column-count: 2;
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .media-grid {
     column-count: 1;
   }
@@ -37,4 +43,27 @@
   color: #6c757d;
   font-size: 1.1em;
   padding: 20px;
+}
+
+.load-more-button {
+  display: block;
+  width: 200px;
+  margin: 20px auto;
+  padding: 12px 24px;
+  background-color: #007bff;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 16px;
+  transition: background-color 0.2s;
+}
+
+.load-more-button:hover {
+  background-color: #0056b3;
+}
+
+.load-more-button:disabled {
+  background-color: #cccccc;
+  cursor: not-allowed;
 }

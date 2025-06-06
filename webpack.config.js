@@ -16,6 +16,10 @@ module.exports = {
         test: /\.css$/i,
         use: ['style-loader', 'css-loader'],
       },
+      {
+        test: /\.(png|svg|jpg|jpeg|gif)$/i,
+        type: 'asset/resource',
+      },
     ],
   },
   resolve: {
@@ -25,6 +29,7 @@ module.exports = {
     filename: 'bundle.js',
     path: path.resolve(__dirname, 'dist'),
     publicPath: '/',
+    clean: true,
   },
   plugins: [
     new HtmlWebpackPlugin({
@@ -38,5 +43,11 @@ module.exports = {
     compress: true,
     port: 3000,
     historyApiFallback: true, // Important for single-page applications
+    proxy: [{
+      context: ['/api'],
+      target: 'http://localhost:3001',
+      secure: false,
+    }],
+    hot: true,
   },
 };

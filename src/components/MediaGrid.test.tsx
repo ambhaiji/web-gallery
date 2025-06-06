@@ -1,59 +1,81 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import MediaGrid from './MediaGrid'; // Adjust path as necessary
+import MediaGrid from './MediaGrid';
 
-// Mock MediaItem to isolate MediaGrid tests
-// and to prevent actual media loading attempts or complex rendering.
-jest.mock('./MediaItem', () => ({ filePath }: { filePath: string }) => (
-  <div data-testid="media-item" data-filepath={filePath}>
-    {filePath.split(/[\\/]/).pop()} {/* Display filename for easier assertion */}
-  </div>
-));
+// Mock MediaItem component
+jest.mock('./MediaItem', () => {
+  return function MockMediaItem({ file }: { file: File }) {
+    return <div data-testid="media-item">{file.name}</div>;
+  };
+});
 
-describe('MediaGrid Component', () => {
-  test('renders correctly with a list of file paths', () => {
-    const filePaths = ['/path/image1.jpg', '/path/video1.mp4', '/path/image2.png'];
-    render(<MediaGrid filePaths={filePaths} />);
+// Mock IntersectionObserver
+const mockIntersectionObserver = jest.fn();
+mockIntersectionObserver.mockReturnValue({
+  observe: () => null,
+  unobserve: () => null,
+  disconnect: () => null
+});
+window.IntersectionObserver = mockIntersectionObserver;
 
-    // Check if the grid container is rendered (using the class name from MediaGrid.css)
-    const gridContainer = screen.getByRole('generic', { name: '' }); // The div has no explicit role or name
-    expect(gridContainer).toHaveClass('media-grid');
-
-
-    // Check if MediaItem is rendered for each path
-    const mediaItems = screen.getAllByTestId('media-item');
-    expect(mediaItems).toHaveLength(filePaths.length);
-
-    // Check if file paths are passed correctly (via data-filepath or displayed text)
-    mediaItems.forEach((item, index) => {
-      expect(item).toHaveAttribute('data-filepath', filePaths[index]);
-      expect(item).toHaveTextContent(filePaths[index].split(/[\\/]/).pop() as string);
+describe('MediaGrid', () => {
+  const createMockFiles = (count: number): File[] => {
+    return Array.from({ length: count }, (_, i) => {
+      const isImage = i % 2 === 0;
+      return new File(
+        [''],
+        `test-${i}.${isImage ? 'jpg' : 'mp4'}`,
+        { type: isImage ? 'image/jpeg' : 'video/mp4' }
+      );
     });
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
   });
 
-  test('renders null when no file paths are provided (or empty array)', () => {
-    const { container } = render(<MediaGrid filePaths={[]} />);
-    // MediaGrid is designed to return null if filePaths is empty.
-    // So, the container itself should be empty, or not contain 'media-grid'.
-    expect(container.querySelector('.media-grid')).not.toBeInTheDocument();
-    // Or check if the container itself is empty if MediaGrid truly returns null
-    expect(container).toBeEmptyDOMElement();
-
-  });
-   test('renders null when filePaths prop is undefined', () => {
-    const { container } = render(<MediaGrid filePaths={undefined as any} />);
-     // Similar to empty array, should render nothing or an empty container.
-    expect(container.querySelector('.media-grid')).not.toBeInTheDocument();
+  it('renders nothing when no files are provided', () => {
+    const { container } = render(<MediaGrid files={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
 
-  test('renders correctly with a single file path', () => {
-    const filePaths = ['/path/image1.jpg'];
-    render(<MediaGrid filePaths={filePaths} />);
+  it('renders up to 25 files initially', () => {
+    const files = createMockFiles(30);
+    render(<MediaGrid files={files} />);
     
-    const mediaItems = screen.getAllByTestId('media-item');
-    expect(mediaItems).toHaveLength(1);
-    expect(mediaItems[0]).toHaveAttribute('data-filepath', filePaths[0]);
+    const items = screen.getAllByTestId('media-item');
+    expect(items).toHaveLength(25);
+  });
+
+  it('shows Load More button when more files are available', () => {
+    const files = createMockFiles(30);
+    render(<MediaGrid files={files} />);
+    
+    expect(screen.getByTestId('load-more-button')).toBeInTheDocument();
+  });
+
+  it('loads more files when Load More button is clicked', () => {
+    const files = createMockFiles(30);
+    render(<MediaGrid files={files} />);
+    
+    // Initially shows 25 items
+    expect(screen.getAllByTestId('media-item')).toHaveLength(25);
+    
+    // Click Load More button
+    fireEvent.click(screen.getByTestId('load-more-button'));
+    
+    // Should now show all 30 items
+    expect(screen.getAllByTestId('media-item')).toHaveLength(30);
+    
+    // Load More button should be gone
+    expect(screen.queryByTestId('load-more-button')).not.toBeInTheDocument();
+  });
+
+  it('does not show Load More button when all files are loaded', () => {
+    const files = createMockFiles(20);
+    render(<MediaGrid files={files} />);
+    
+    expect(screen.queryByTestId('load-more-button')).not.toBeInTheDocument();
   });
 });

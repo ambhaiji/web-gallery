@@ -10,12 +10,10 @@ const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif'];
 const videoExtensions = ['.mp4', '.mov', '.avi', '.mkv'];
 const mediaExtensions = [...imageExtensions, ...videoExtensions];
 
-app.get('/api/media', (req: Request, res: Response) => {
-  const directoryPath = req.query.directoryPath as string;
+const DEFAULT_DIRECTORY = path.join(process.cwd(), 'public', 'media');
 
-  if (!directoryPath) {
-    return res.status(400).json({ error: 'directoryPath query parameter is required' });
-  }
+app.get('/api/media', (req: Request, res: Response) => {
+  const directoryPath = req.query.directoryPath as string || DEFAULT_DIRECTORY;
 
   if (!fs.existsSync(directoryPath) || !fs.lstatSync(directoryPath).isDirectory()) {
     return res.status(404).json({ error: 'Directory not found or is not a directory' });
@@ -43,10 +41,11 @@ app.get('/api/media', (req: Request, res: Response) => {
 
   try {
     const mediaFiles = getMediaFilesRecursively(directoryPath);
-    res.json(mediaFiles);
-  } catch (error) {
-    console.error('Error scanning directory:', error);
-    res.status(500).json({ error: 'Failed to scan directory' });
+    // Serve media files from the public/media directory
+    const mediaUrls = mediaFiles.map(file => `/media/${path.basename(file)}`);
+    res.json(mediaUrls);
+  } catch (error: any) {
+    res.status(404).json({ error: error.message });
   }
 });
 

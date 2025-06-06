@@ -1,5 +1,5 @@
 // jest.setup.frontend.js
-import '@testing-library/jest-dom';
+require('@testing-library/jest-dom');
 
 // You can add other global setup for frontend tests here if needed.
 // For example, mocking global objects or functions:
