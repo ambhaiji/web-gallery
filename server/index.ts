@@ -1,54 +1,76 @@
-import express, { Request, Response } from 'express';
+import express from 'express';
+import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 
 const app = express();
-const port = process.env.PORT || 3001; // Different port from the frontend dev server
+const PORT = 3001;
 
-// List of supported image and video extensions
-const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif'];
-const videoExtensions = ['.mp4', '.mov', '.avi', '.mkv'];
-const mediaExtensions = [...imageExtensions, ...videoExtensions];
+// Enable CORS for all origins (for local network dev only; restrict as needed)
+app.use(cors());
 
-const DEFAULT_DIRECTORY = path.join(process.cwd(), 'public', 'media');
+// Only allow these media file types
+const MEDIA_EXTENSIONS = [
+  '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp',
+  '.mp4', '.mp3', '.wav', '.webm', '.mov'
+];
 
-app.get('/api/media', (req: Request, res: Response) => {
-  const directoryPath = req.query.directoryPath as string || DEFAULT_DIRECTORY;
+// Helper: List available Windows drives
+function getWindowsDrives() {
+  const possible = ['C:\\', 'D:\\', 'E:\\', 'F:\\', 'G:\\'];
+  return possible.filter(drive => {
+    try { return fs.existsSync(drive); } catch { return false; }
+  });
+}
 
-  if (!fs.existsSync(directoryPath) || !fs.lstatSync(directoryPath).isDirectory()) {
-    return res.status(404).json({ error: 'Directory not found or is not a directory' });
-  }
-
-  const getMediaFilesRecursively = (dir: string): string[] => {
-    let files: string[] = [];
-    const items = fs.readdirSync(dir);
-
-    items.forEach(item => {
-      const fullPath = path.join(dir, item);
-      const stat = fs.lstatSync(fullPath);
-
-      if (stat.isDirectory()) {
-        files = files.concat(getMediaFilesRecursively(fullPath));
-      } else {
-        const ext = path.extname(item).toLowerCase();
-        if (mediaExtensions.includes(ext)) {
-          files.push(path.resolve(fullPath)); // Return absolute path
-        }
-      }
+// List directories and media files (with Windows drive support)
+app.get('/api/list', (req, res) => {
+  const reqPath = req.query.path ? String(req.query.path) : '';
+  // If Windows and path is empty or '/', show drives as "folders"
+  if (process.platform === 'win32' && (!reqPath || reqPath === '/')) {
+    const drives = getWindowsDrives();
+    return res.json({
+      path: '/',
+      entries: drives.map(drive => ({
+        name: drive.replace(':\\', ':'),
+        isDirectory: true,
+        absPath: drive
+      }))
     });
-    return files;
-  };
-
-  try {
-    const mediaFiles = getMediaFilesRecursively(directoryPath);
-    // Serve media files from the public/media directory
-    const mediaUrls = mediaFiles.map(file => `/media/${path.basename(file)}`);
-    res.json(mediaUrls);
-  } catch (error: any) {
-    res.status(404).json({ error: error.message });
   }
+
+  // Otherwise, normal directory listing
+  const dirPath = path.resolve(reqPath);
+  fs.readdir(dirPath, { withFileTypes: true }, (err, files) => {
+    if (err) {
+      return res.status(500).json({ error: `Cannot read directory: ${dirPath}` });
+    }
+    const entries = files
+      .filter(entry =>
+        entry.isDirectory() ||
+        MEDIA_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())
+      )
+      .map(entry => ({
+        name: entry.name,
+        isDirectory: entry.isDirectory(),
+        absPath: path.join(dirPath, entry.name)
+      }));
+
+    res.json({ path: dirPath, entries });
+  });
 });
 
-app.listen(port, () => {
-  console.log(`Backend server listening on port ${port}`);
+// Serve media files
+app.get('/api/file', (req, res) => {
+  const filePath = req.query.path ? String(req.query.path) : '';
+  const absPath = path.resolve(filePath);
+
+  if (!MEDIA_EXTENSIONS.includes(path.extname(absPath).toLowerCase())) {
+    return res.status(403).send('Forbidden file type');
+  }
+  res.sendFile(absPath);
+});
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
