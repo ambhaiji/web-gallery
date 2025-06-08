@@ -5,7 +5,7 @@ import MediaGrid from './MediaGrid';
 
 // Mock MediaItem component
 jest.mock('./MediaItem', () => {
-  return function MockMediaItem({ file }: { file: File }) {
+  return function MockMediaItem({ file }: { file: { name: string; absPath: string; isDirectory: boolean } }) {
     return <div data-testid="media-item">{file.name}</div>;
   };
 });
@@ -20,15 +20,12 @@ mockIntersectionObserver.mockReturnValue({
 window.IntersectionObserver = mockIntersectionObserver;
 
 describe('MediaGrid', () => {
-  const createMockFiles = (count: number): File[] => {
-    return Array.from({ length: count }, (_, i) => {
-      const isImage = i % 2 === 0;
-      return new File(
-        [''],
-        `test-${i}.${isImage ? 'jpg' : 'mp4'}`,
-        { type: isImage ? 'image/jpeg' : 'video/mp4' }
-      );
-    });
+  const createMockEntries = (count: number): { name: string; absPath: string; isDirectory: boolean }[] => {
+    return Array.from({ length: count }, (_, i) => ({
+      name: `test-${i}.jpg`,
+      absPath: `/fake/path/test-${i}.jpg`,
+      isDirectory: false
+    }));
   };
 
   beforeEach(() => {
@@ -41,7 +38,7 @@ describe('MediaGrid', () => {
   });
 
   it('renders up to 25 files initially', () => {
-    const files = createMockFiles(30);
+    const files = createMockEntries(30);
     render(<MediaGrid files={files} />);
     
     const items = screen.getAllByTestId('media-item');
@@ -49,14 +46,14 @@ describe('MediaGrid', () => {
   });
 
   it('shows Load More button when more files are available', () => {
-    const files = createMockFiles(30);
+    const files = createMockEntries(30);
     render(<MediaGrid files={files} />);
     
     expect(screen.getByTestId('load-more-button')).toBeInTheDocument();
   });
 
   it('loads more files when Load More button is clicked', () => {
-    const files = createMockFiles(30);
+    const files = createMockEntries(30);
     render(<MediaGrid files={files} />);
     
     // Initially shows 25 items
@@ -73,7 +70,7 @@ describe('MediaGrid', () => {
   });
 
   it('does not show Load More button when all files are loaded', () => {
-    const files = createMockFiles(20);
+    const files = createMockEntries(20);
     render(<MediaGrid files={files} />);
     
     expect(screen.queryByTestId('load-more-button')).not.toBeInTheDocument();

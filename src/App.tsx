@@ -1,4 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import FileManager from './components/FileManager';
+import MediaViewer from './components/MediaViewer';
+import Breadcrumbs from './components/Breadcrumbs';
+import { getParentPath } from './utils/path-utils';
+import MediaGrid from './components/MediaGrid';
+import Lightbox from './components/Lightbox';
+import './App.css';
 
 // Set this to your server's LAN IP if accessing from other devices!
 //const API_URL = 'http://localhost:3001';
@@ -10,27 +17,19 @@ type Entry = {
   absPath: string;
 };
 
-function getParentPath(current: string) {
-  // Windows drive root (e.g., C:\) should go to "/"
-  if (/^[A-Z]:\\?$/i.test(current)) return '/';
-  // Root is already at "/"
-  if (current === '/' || current === '') return '';
-  // Remove trailing slash if present
-  let trimmed = current.replace(/[\\/]+$/, '');
-  // Remove last segment
-  const sep = trimmed.includes('\\') ? '\\' : '/';
-  const parts = trimmed.split(sep);
-  parts.pop();
-  let parent = parts.join(sep);
-  if (!parent || /^[A-Z]:$/i.test(parent)) parent += sep;
-  return parent || '/';
-}
-
 const App: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>('/');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [selectedMedia, setSelectedMedia] = useState<Entry | null>(null);
+  const [dark, setDark] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    document.body.classList.toggle('dark-theme', dark);
+  }, [dark]);
 
   const fetchEntries = async (pathArg: string) => {
     setError(null);
@@ -52,6 +51,11 @@ const App: React.FC = () => {
     setLoading(false);
   };
 
+  const handleNavigate = (newPath: string) => {
+    fetchEntries(newPath);
+    setSelectedMedia(null); // Clear selection when navigating
+  };
+
   useEffect(() => {
     fetchEntries('/');
   }, []);
@@ -64,7 +68,7 @@ const App: React.FC = () => {
   // Go up to parent (drive or root)
   const goUp = () => {
     const parent = getParentPath(currentPath);
-    fetchEntries(parent);
+    handleNavigate(parent);
   };
 
   // Render media previews
@@ -103,36 +107,81 @@ const App: React.FC = () => {
   // Show a "Go Up" button unless at "/"
   const canGoUp = currentPath !== '/' && currentPath !== '';
 
+  // Open lightbox when a media is selected
+  useEffect(() => {
+    setLightboxOpen(!!selectedMedia);
+  }, [selectedMedia]);
+
+  // Find index of selected media for navigation
+  const mediaFiles = entries.filter(e => !e.isDirectory);
+  const selectedIndex = selectedMedia ? mediaFiles.findIndex(e => e.absPath === selectedMedia.absPath) : -1;
+  const handlePrev = () => {
+    if (selectedIndex > 0) setSelectedMedia(mediaFiles[selectedIndex - 1]);
+  };
+  const handleNext = () => {
+    if (selectedIndex < mediaFiles.length - 1) setSelectedMedia(mediaFiles[selectedIndex + 1]);
+  };
+
+  // Filtered entries for gallery
+  const filteredEntries = search
+    ? entries.filter(e => e.name.toLowerCase().includes(search.toLowerCase()))
+    : entries;
+
   return (
-    <div style={{ padding: 24 }}>
-      <h1>Server Media Browser</h1>
-      <div>Current path: <b>{currentPath}</b></div>
-      <button onClick={goUp} disabled={!canGoUp || loading}>⬅️ Go Up</button>
-      {loading && <div style={{ color: '#888' }}>Loading...</div>}
-      {error && <div style={{ color: 'red' }}>{error}</div>}
-      <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 24 }}>
-        {entries.map(entry => (
-          <div
-            key={entry.absPath}
-            style={{
-              margin: 12,
-              border: '1px solid #ccc',
-              borderRadius: 8,
-              padding: 8,
-              width: 140,
-              textAlign: 'center',
-              cursor: entry.isDirectory ? 'pointer' : 'default'
-            }}
-            onClick={() => entry.isDirectory && enterDirectory(entry)}
-          >
-            {entry.isDirectory ? (
-              <div style={{ fontSize: 32 }}>📁</div>
+    <div className="app-root">
+      <aside className="sidebar">
+        <div className="sidebar-header">Media Gallery</div>
+        <button
+          className="theme-toggle-btn"
+          onClick={() => setDark(d => !d)}
+          aria-label="Toggle dark mode"
+        >
+          {dark ? '🌙 Dark' : '☀️ Light'}
+        </button>
+        {/* Future: Favorites, Recent, Quick Links */}
+      </aside>
+      <div className="main-content">
+        <header className="main-header">
+          <Breadcrumbs path={currentPath} onNavigate={handleNavigate} />
+          <input
+            className="search-input"
+            type="text"
+            placeholder="Search files..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            aria-label="Search files"
+          />
+        </header>
+        <div className="main-body">
+          <div className="gallery-panel">
+            {error && <div className="error-message">{error}</div>}
+            {loading ? (
+              <div className="loading-spinner"></div>
             ) : (
-              renderPreview(entry)
+              <MediaGrid
+                files={filteredEntries}
+                selectedFile={selectedMedia}
+                onSelect={setSelectedMedia}
+                onEnterDirectory={enterDirectory}
+              />
             )}
-            <div style={{ marginTop: 8 }}>{entry.name}</div>
           </div>
-        ))}
+          <div className="viewer-panel">
+            {selectedMedia ? (
+              <MediaViewer media={selectedMedia} />
+            ) : (
+              <div className="placeholder-text">Select a file to view</div>
+            )}
+            {lightboxOpen && selectedMedia && (
+              <Lightbox
+                media={selectedMedia}
+                onClose={() => setLightboxOpen(false)}
+                onPrev={selectedIndex > 0 ? handlePrev : undefined}
+                onNext={selectedIndex < mediaFiles.length - 1 ? handleNext : undefined}
+              />
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -1,0 +1,39 @@
+.file-manager {
+  border-right: 1px solid #dee2e6;
+  padding: 10px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.navigation {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.up-button {
+  margin-right: 10px;
+}
+
+.entry-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.entry-item {
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.entry-item:hover {
+  background-color: #f1f3f5;
+}
+
+.entry-icon {
+  width: 24px;
+  height: 24px;
+  margin-right: 10px;
+} 

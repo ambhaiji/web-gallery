@@ -1,10 +1,31 @@
 .media-grid {
   /* Using CSS Columns for masonry-like effect */
   column-count: 3; /* Default number of columns for larger screens */
-  column-gap: 16px; /* Space between columns */
-  padding: 16px; /* Padding around the grid */
+  column-gap: 1.5rem; /* Space between columns */
+  padding: 0.5rem 0; /* Padding around the grid */
   width: 100%;
   box-sizing: border-box;
+}
+
+.media-grid-item {
+  break-inside: avoid;
+  margin-bottom: 1.5rem;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+  background: var(--main-bg);
+  transition: box-shadow 0.2s, transform 0.2s, border 0.2s;
+  cursor: pointer;
+  border: 2px solid transparent;
+}
+
+.media-grid-item:hover {
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+  transform: translateY(-2px) scale(1.03);
+}
+
+.media-grid-item.selected {
+  border: 2px solid var(--accent);
+  box-shadow: 0 4px 16px rgba(0,123,255,0.15);
 }
 
 .media-item {
@@ -25,13 +46,13 @@
 }
 
 /* Responsive adjustments for column count */
-@media (max-width: 1200px) {
+@media (max-width: 900px) {
   .media-grid {
     column-count: 2;
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 600px) {
   .media-grid {
     column-count: 1;
   }

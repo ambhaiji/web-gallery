@@ -8,25 +8,27 @@ global.URL.createObjectURL = jest.fn(() => 'blob:http://localhost/fake-url');
 global.URL.revokeObjectURL = jest.fn();
 
 describe('MediaItem Component', () => {
+  const mockImageEntry = { name: 'test.jpg', absPath: '/fake/path/test.jpg', isDirectory: false };
+  const mockVideoEntry = { name: 'test.mp4', absPath: '/fake/path/test.mp4', isDirectory: false };
+  const mockOtherEntry = { name: 'test.txt', absPath: '/fake/path/test.txt', isDirectory: false };
+
   test('renders image correctly', () => {
-    const imageFile = new File([''], 'test.jpg', { type: 'image/jpeg' });
-    render(<MediaItem file={imageFile} />);
+    render(<MediaItem file={mockImageEntry} />);
     const img = screen.getByRole('img');
     expect(img).toBeInTheDocument();
     expect(img).toHaveAttribute('alt', 'test.jpg');
+    expect(img).toHaveAttribute('src', expect.stringContaining('/api/thumbnail'));
   });
 
   test('renders video correctly', () => {
-    const videoFile = new File([''], 'test.mp4', { type: 'video/mp4' });
-    const { container } = render(<MediaItem file={videoFile} />);
+    const { container } = render(<MediaItem file={mockVideoEntry} />);
     const video = container.querySelector('video');
     expect(video).toBeInTheDocument();
     expect(video).toHaveAttribute('controls');
   });
 
-  test('shows error for unsupported media type', () => {
-    const textFile = new File([''], 'test.txt', { type: 'text/plain' });
-    render(<MediaItem file={textFile} />);
-    expect(screen.getByText('Unsupported media type')).toBeInTheDocument();
+  test('renders placeholder for other file types', () => {
+    render(<MediaItem file={mockOtherEntry} />);
+    expect(screen.getByText('test.txt')).toBeInTheDocument();
   });
 });

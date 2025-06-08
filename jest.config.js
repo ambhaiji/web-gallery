@@ -17,7 +17,7 @@ module.exports = {
       testEnvironment: 'jsdom', // Use jsdom for React components
       preset: 'ts-jest',
       roots: ['<rootDir>/src'],
-      setupFilesAfterEnv: ['<rootDir>/jest.setup.frontend.js'], // Setup for jest-dom matchers
+      setupFilesAfterEnv: ['<rootDir>/src/setupTests.ts'],
       moduleNameMapper: {
         // Mock CSS Modules (if you use them) or other static assets
         '\\.(css|less|scss|sass)$': 'identity-obj-proxy', // Handles CSS imports

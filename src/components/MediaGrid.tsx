@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import MediaItem from './MediaItem';
 import './MediaGrid.css'; // Import the CSS file
+import { Entry } from '../types';
 
 interface MediaGridProps {
-  files: File[];
+  files: Entry[];
+  selectedFile?: Entry | null;
+  onSelect?: (file: Entry) => void;
+  onEnterDirectory?: (dir: Entry) => void;
 }
 
 const ITEMS_PER_PAGE = 25;
 
-const MediaGrid: React.FC<MediaGridProps> = ({ files }) => {
-  const [visibleFiles, setVisibleFiles] = useState<File[]>([]);
+const MediaGrid: React.FC<MediaGridProps> = ({ files, selectedFile, onSelect, onEnterDirectory }) => {
+  const [visibleFiles, setVisibleFiles] = useState<Entry[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
 
@@ -40,7 +44,14 @@ const MediaGrid: React.FC<MediaGridProps> = ({ files }) => {
   return (
     <div className="media-grid" data-testid="media-grid">
       {visibleFiles.map((file, index) => (
-        <div key={`${file.name}-${index}`} className="media-item">
+        <div
+          key={file.absPath}
+          className={`media-grid-item${selectedFile && selectedFile.absPath === file.absPath ? ' selected' : ''}`}
+          onClick={() => file.isDirectory
+            ? onEnterDirectory && onEnterDirectory(file)
+            : onSelect && onSelect(file)
+          }
+        >
           <MediaItem file={file} />
         </div>
       ))}

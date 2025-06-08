@@ -11,3 +11,6 @@ yarn-error.log*
 # Ignore Chrome temp profile and scripts
 chrome-temp-profile/
 scripts/
+
+# Cache
+.cache/
