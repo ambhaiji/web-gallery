@@ -22,7 +22,7 @@ const MediaItem: React.FC<MediaItemProps> = ({ file }) => {
     return (
       <div className="media-item">
         <video controls preload="metadata">
-          <source src={`/api/media?path=${encodeURIComponent(file.absPath)}#t=0.1`} type="video/mp4" />
+          <source src={`/api/file?path=${encodeURIComponent(file.absPath)}#t=0.1`} type="video/mp4" />
           Your browser does not support the video tag.
         </video>
       </div>

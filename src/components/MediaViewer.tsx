@@ -14,10 +14,10 @@ const MediaViewer: React.FC<MediaViewerProps> = ({ media }) => {
     <div className="media-viewer">
       <h3>{media.name}</h3>
       {isImage && (
-        <img src={`/api/media?path=${encodeURIComponent(media.absPath)}`} alt={media.name} />
+        <img src={`/api/file?path=${encodeURIComponent(media.absPath)}`} alt={media.name} />
       )}
       {isVideo && (
-        <video src={`/api/media?path=${encodeURIComponent(media.absPath)}`} controls />
+        <video src={`/api/file?path=${encodeURIComponent(media.absPath)}`} controls />
       )}
       {/* Add more detailed metadata here later */}
     </div>
