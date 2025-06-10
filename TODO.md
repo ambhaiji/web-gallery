@@ -27,11 +27,11 @@ app.get('/api/thumbnail', (req, res) => {
 ### Navigation Improvements
 - [x] **Breadcrumb Navigation**: Show full path with clickable segments
 - [ ] **Search Functionality**: Search files by name or metadata
-- [ ] **Sorting Options**: By name, date, size, type
-- [ ] **View Modes**: Grid, list, and slideshow views
+- [x] **Sorting Options**: By name, date, size, type
+- [x] **View Modes**: Grid, list, and slideshow views
 
 ### Media Viewer Enhancements
-- [ ] **Lightbox/Modal**: Full-screen media viewing
+- [x] **Lightbox/Modal**: Full-screen media viewing
 - [ ] **Keyboard Navigation**: Arrow keys for navigation
 - [ ] **Zoom Controls**: For images
 - [ ] **Video Controls**: Custom video player with better controls

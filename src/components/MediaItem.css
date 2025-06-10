@@ -53,3 +53,30 @@
   text-align: center;
   word-break: break-word;
 }
+
+.file-info {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+}
+
+.metadata {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.8rem;
+  color: #666;
+  margin-top: 0.3rem;
+}
+
+.metadata span {
+  padding: 0.2rem 0.5rem;
+  background: #f5f5f5;
+  border-radius: 4px;
+}
+
+mark {
+  background-color: #ffeb3b;
+  color: #000;
+  padding: 0 2px;
+  border-radius: 2px;
+}

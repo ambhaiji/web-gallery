@@ -8,14 +8,18 @@ interface MediaGridProps {
   selectedFile?: Entry | null;
   onSelect?: (file: Entry) => void;
   onEnterDirectory?: (dir: Entry) => void;
+  searchTerm?: string;
+  onPlayMedia: (mediaElement: HTMLMediaElement | null) => void;
+  currentlyPlayingMedia: HTMLMediaElement | null;
 }
 
 const ITEMS_PER_PAGE = 25;
 
-const MediaGrid: React.FC<MediaGridProps> = ({ files, selectedFile, onSelect, onEnterDirectory }) => {
+const MediaGrid: React.FC<MediaGridProps> = ({ files, selectedFile, onSelect, onEnterDirectory, searchTerm, onPlayMedia, currentlyPlayingMedia }) => {
   const [visibleFiles, setVisibleFiles] = useState<Entry[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   useEffect(() => {
     // Reset state when files change
@@ -42,19 +46,35 @@ const MediaGrid: React.FC<MediaGridProps> = ({ files, selectedFile, onSelect, on
   }
 
   return (
-    <div className="media-grid" data-testid="media-grid">
-      {visibleFiles.map((file, index) => (
-        <div
-          key={file.absPath}
-          className={`media-grid-item${selectedFile && selectedFile.absPath === file.absPath ? ' selected' : ''}`}
-          onClick={() => file.isDirectory
-            ? onEnterDirectory && onEnterDirectory(file)
-            : onSelect && onSelect(file)
-          }
-        >
-          <MediaItem file={file} />
-        </div>
-      ))}
+    <div className="media-container">
+      <div className="view-toggle">
+        <button onClick={() => setViewMode('grid')} className={viewMode === 'grid' ? 'active' : ''}>
+          Grid
+        </button>
+        <button onClick={() => setViewMode('list')} className={viewMode === 'list' ? 'active' : ''}>
+          List
+        </button>
+      </div>
+      <div className={`media-items ${viewMode}`}>
+        {visibleFiles.map((file, index) => (
+          <div
+            key={file.absPath}
+            className={`media-grid-item${selectedFile && selectedFile.absPath === file.absPath ? ' selected' : ''}`}
+            onClick={() => file.isDirectory
+              ? onEnterDirectory && onEnterDirectory(file)
+              : onSelect && onSelect(file)
+            }
+          >
+            <MediaItem 
+              file={file} 
+              viewMode={viewMode} 
+              searchTerm={searchTerm}
+              onPlayMedia={onPlayMedia}
+              currentlyPlayingMedia={currentlyPlayingMedia}
+            />
+          </div>
+        ))}
+      </div>
       {hasMore && (
         <button 
           className="load-more-button" 

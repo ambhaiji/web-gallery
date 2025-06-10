@@ -31,10 +31,19 @@ function getWindowsDrives() {
   });
 }
 
+interface Entry {
+  name: string;
+  absPath: string;
+  isDirectory: boolean;
+  size: number;
+  type: string;
+  modified: string;
+}
+
 // List directories and media files (with Windows drive support)
 app.get('/api/list', (req, res) => {
   const reqPath = req.query.path ? String(req.query.path) : '';
-  // If Windows and path is empty or '/', show drives as "folders"
+  
   if (process.platform === 'win32' && (!reqPath || reqPath === '/')) {
     const drives = getWindowsDrives();
     return res.json({
@@ -42,29 +51,49 @@ app.get('/api/list', (req, res) => {
       entries: drives.map(drive => ({
         name: drive.replace(':\\', ':'),
         isDirectory: true,
-        absPath: drive
+        absPath: drive,
+        size: 0,
+        type: 'drive',
+        modified: new Date().toISOString()
       }))
     });
   }
 
-  // Otherwise, normal directory listing
   const dirPath = path.resolve(reqPath);
   fs.readdir(dirPath, { withFileTypes: true }, (err, files) => {
     if (err) {
       return res.status(500).json({ error: `Cannot read directory: ${dirPath}` });
     }
-    const entries = files
-      .filter(entry =>
-        entry.isDirectory() ||
-        MEDIA_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())
-      )
-      .map(entry => ({
-        name: entry.name,
-        isDirectory: entry.isDirectory(),
-        absPath: path.join(dirPath, entry.name)
-      }));
+    
+    const entries = [];
+    for (const entry of files) {
+      const absPath = path.join(dirPath, entry.name);
+      
+      let stats;
+      try {
+        stats = fs.statSync(absPath);
+      } catch (e: unknown) {
+        // Skip files that cause errors (e.g., system files like pagefile.sys)
+        console.warn(`Could not stat file ${absPath}: ${e instanceof Error ? e.message : String(e)}`);
+        continue;
+      }
 
-    res.json({ path: dirPath, entries });
+      entries.push({
+        name: entry.name,
+        absPath: path.join(dirPath, entry.name),
+        isDirectory: entry.isDirectory(),
+        size: entry.isDirectory() ? 0 : stats.size,
+        type: entry.isDirectory() ? 'directory' : path.extname(entry.name).slice(1) || 'file',
+        modified: stats.mtime.toISOString()
+      });
+    }
+
+    res.json({ 
+      path: dirPath, 
+      entries: entries.filter(e => 
+        e.isDirectory || MEDIA_EXTENSIONS.includes('.' + e.type)
+      )
+    });
   });
 });
 

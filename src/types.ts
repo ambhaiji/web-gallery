@@ -1,5 +1,8 @@
 export interface Entry {
   name: string;
-  isDirectory: boolean;
   absPath: string;
+  isDirectory: boolean;
+  size: number;
+  type: string;
+  modified: string;
 } 

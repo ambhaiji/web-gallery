@@ -9,7 +9,7 @@ describe('App Component', () => {
     expect(screen.getByRole('heading', { name: /file-based media gallery/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /home/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /up/i })).toBeInTheDocument();
-  });
+    });
 
   // Add more tests here as you update the UI
 });

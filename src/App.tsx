@@ -6,16 +6,23 @@ import { getParentPath } from './utils/path-utils';
 import MediaGrid from './components/MediaGrid';
 import Lightbox from './components/Lightbox';
 import './App.css';
+import Fuse from 'fuse.js';
+import { Entry } from './types';
 
 // Set this to your server's LAN IP if accessing from other devices!
 //const API_URL = 'http://localhost:3001';
 
 const API_URL = `http://${window.location.hostname}:3001`;
-type Entry = {
-  name: string;
-  isDirectory: boolean;
-  absPath: string;
-};
+
+interface MediaGridProps {
+  files: Entry[];
+  selectedFile: Entry | null;
+  onSelect: (file: Entry) => void;
+  onEnterDirectory: (dir: Entry) => void;
+  searchTerm?: string;
+  onPlayMedia: (mediaElement: HTMLMediaElement | null) => void;
+  currentlyPlayingMedia: HTMLMediaElement | null;
+}
 
 const App: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>('/');
@@ -26,6 +33,8 @@ const App: React.FC = () => {
   const [dark, setDark] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [fuse, setFuse] = useState<Fuse<Entry> | null>(null);
+  const [currentlyPlayingMedia, setCurrentlyPlayingMedia] = useState<HTMLMediaElement | null>(null);
 
   useEffect(() => {
     document.body.classList.toggle('dark-theme', dark);
@@ -48,7 +57,7 @@ const App: React.FC = () => {
       setError('Failed to load directory');
       setEntries([]);
     }
-    setLoading(false);
+      setLoading(false);
   };
 
   const handleNavigate = (newPath: string) => {
@@ -59,6 +68,18 @@ const App: React.FC = () => {
   useEffect(() => {
     fetchEntries('/');
   }, []);
+
+  useEffect(() => {
+    // Initialize Fuse.js when entries change
+    if (entries.length > 0) {
+      setFuse(new Fuse(entries, {
+        keys: ['name', 'type', 'modified'],
+        includeScore: true,
+        threshold: 0.4,
+        minMatchCharLength: 2
+      }));
+    }
+  }, [entries]);
 
   // Go into folder/drive
   const enterDirectory = (entry: Entry) => {
@@ -123,8 +144,8 @@ const App: React.FC = () => {
   };
 
   // Filtered entries for gallery
-  const filteredEntries = search
-    ? entries.filter(e => e.name.toLowerCase().includes(search.toLowerCase()))
+  const filteredEntries = search && fuse
+    ? fuse.search(search).map((result: { item: Entry }) => result.item)
     : entries;
 
   return (
@@ -151,7 +172,7 @@ const App: React.FC = () => {
             onChange={e => setSearch(e.target.value)}
             aria-label="Search files"
           />
-        </header>
+      </header>
         <div className="main-body">
           <div className="gallery-panel">
             {error && <div className="error-message">{error}</div>}
@@ -161,26 +182,25 @@ const App: React.FC = () => {
               <MediaGrid
                 files={filteredEntries}
                 selectedFile={selectedMedia}
-                onSelect={setSelectedMedia}
+                onSelect={(file: Entry) => setSelectedMedia(file)}
                 onEnterDirectory={enterDirectory}
+                searchTerm={search}
+                onPlayMedia={setCurrentlyPlayingMedia}
+                currentlyPlayingMedia={currentlyPlayingMedia}
               />
             )}
           </div>
-          <div className="viewer-panel">
-            {selectedMedia ? (
-              <MediaViewer media={selectedMedia} />
-            ) : (
-              <div className="placeholder-text">Select a file to view</div>
-            )}
-            {lightboxOpen && selectedMedia && (
-              <Lightbox
-                media={selectedMedia}
-                onClose={() => setLightboxOpen(false)}
-                onPrev={selectedIndex > 0 ? handlePrev : undefined}
-                onNext={selectedIndex < mediaFiles.length - 1 ? handleNext : undefined}
-              />
-            )}
-          </div>
+          {/* Removed viewer-panel as it's redundant with Lightbox */}
+          {lightboxOpen && selectedMedia && (
+            <Lightbox
+              media={selectedMedia}
+              onClose={() => setLightboxOpen(false)}
+              onPrev={selectedIndex > 0 ? handlePrev : undefined}
+              onNext={selectedIndex < mediaFiles.length - 1 ? handleNext : undefined}
+              onPlayMedia={setCurrentlyPlayingMedia}
+              currentlyPlayingMedia={currentlyPlayingMedia}
+            />
+          )}
         </div>
       </div>
     </div>

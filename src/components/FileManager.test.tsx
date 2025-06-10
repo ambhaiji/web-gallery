@@ -5,8 +5,8 @@ import { Entry } from '../types';
 
 describe('FileManager', () => {
   const entries: Entry[] = [
-    { name: 'Pictures', absPath: 'C:\\Users\\Test\\Pictures', isDirectory: true },
-    { name: 'photo.jpg', absPath: 'C:\\Users\\Test\\Pictures\\photo.jpg', isDirectory: false }
+    { name: 'Pictures', absPath: 'C:\\Users\\Test\\Pictures', isDirectory: true, size: 0, type: 'directory', modified: new Date().toISOString() },
+    { name: 'photo.jpg', absPath: 'C:\\Users\\Test\\Pictures\\photo.jpg', isDirectory: false, size: 1024, type: 'image/jpeg', modified: new Date().toISOString() }
   ];
 
   it('renders entries', () => {

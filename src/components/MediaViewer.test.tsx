@@ -4,9 +4,9 @@ import MediaViewer from './MediaViewer';
 import { Entry } from '../types';
 
 describe('MediaViewer', () => {
-  const imageEntry: Entry = { name: 'photo.jpg', absPath: '/fake/path/photo.jpg', isDirectory: false };
-  const videoEntry: Entry = { name: 'movie.mp4', absPath: '/fake/path/movie.mp4', isDirectory: false };
-  const otherEntry: Entry = { name: 'doc.txt', absPath: '/fake/path/doc.txt', isDirectory: false };
+  const imageEntry: Entry = { name: 'photo.jpg', absPath: '/fake/path/photo.jpg', isDirectory: false, size: 1024, type: 'image/jpeg', modified: new Date().toISOString() };
+  const videoEntry: Entry = { name: 'movie.mp4', absPath: '/fake/path/movie.mp4', isDirectory: false, size: 2048, type: 'video/mp4', modified: new Date().toISOString() };
+  const otherEntry: Entry = { name: 'doc.txt', absPath: '/fake/path/doc.txt', isDirectory: false, size: 512, type: 'text/plain', modified: new Date().toISOString() };
 
   it('renders image', () => {
     render(<MediaViewer media={imageEntry} />);
