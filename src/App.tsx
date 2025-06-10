@@ -182,7 +182,9 @@ const App: React.FC = () => {
               <MediaGrid
                 files={filteredEntries}
                 selectedFile={selectedMedia}
-                onSelect={(file: Entry) => setSelectedMedia(file)}
+                onSelect={(file: Entry) =>
+                  setSelectedMedia(prev => (prev?.absPath === file.absPath ? null : file))
+                }
                 onEnterDirectory={enterDirectory}
                 searchTerm={search}
                 onPlayMedia={setCurrentlyPlayingMedia}
@@ -194,7 +196,10 @@ const App: React.FC = () => {
           {lightboxOpen && selectedMedia && (
             <Lightbox
               media={selectedMedia}
-              onClose={() => setLightboxOpen(false)}
+              onClose={() => {
+                setLightboxOpen(false);
+                setSelectedMedia(null); // ← This clears selection when Lightbox closes
+              }}
               onPrev={selectedIndex > 0 ? handlePrev : undefined}
               onNext={selectedIndex < mediaFiles.length - 1 ? handleNext : undefined}
               onPlayMedia={setCurrentlyPlayingMedia}

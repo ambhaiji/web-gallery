@@ -124,7 +124,9 @@ const MediaItem: React.FC<MediaItemProps> = ({ file, viewMode, searchTerm, onPla
       </div>
     );
   }
-
+  if(file.name.toString() == ""){
+    file.name = "No File name";
+  }
   return (
     <div className={`media-item ${viewMode}`}>
       <div className="file-placeholder">
@@ -132,10 +134,7 @@ const MediaItem: React.FC<MediaItemProps> = ({ file, viewMode, searchTerm, onPla
           <Highlight text={file.name} searchTerm={searchTerm} />
         </span>
       </div>
-      <div className="file-info">
-        <span className="file-name">
-          <Highlight text={file.name} searchTerm={searchTerm} />
-        </span>
+      <div className="file-info"> 
         {viewMode === 'list' && (
           <div className="metadata">
             {file.size && <span>{Math.round(file.size / 1024)} KB</span>}
