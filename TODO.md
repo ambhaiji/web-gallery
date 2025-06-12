@@ -98,11 +98,11 @@ app.get('/api/list', (req, res) => {
 FROM node:18-alpine
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --only=production
+RUN pnpm install --prod
 COPY . .
-RUN npm run build
+RUN pnpm run build
 EXPOSE 3000 3001
-CMD ["npm", "start"]
+CMD ["pnpm", "start"]
 ```
 
 ### Environment Configuration

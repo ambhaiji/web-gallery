@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "start": "concurrently \"npm run start:server\" \"npm run start:client\" \"npm run launch-browser\"",
+    "start": "concurrently \"pnpm run start:server\" \"pnpm run start:client\" \"pnpm run launch-browser\"",
     "start:server": "npx ts-node server/index.ts",
     "start:client": "webpack serve --mode development",
     "launch-browser": "node scripts/launch-browser.js",

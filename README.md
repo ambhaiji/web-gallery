@@ -23,7 +23,8 @@ This is a web-based media gallery application that allows you to browse, view, a
 To get started, navigate to the project root directory in your terminal and run the following command:
 
 ```bash
-npm start
+pnpm install
+pnpm start
 ```
 
 This command will:
