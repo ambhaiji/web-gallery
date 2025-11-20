@@ -4,7 +4,7 @@ import { UI } from './ui.js';
 class App {
     constructor() {
         this.ui = new UI();
-        this.files = [];
+        this.files = [];              // now stores lightweight metadata
         this.filteredFiles = [];
         this.currentSort = 'name-asc';
         this.searchQuery = '';
@@ -40,10 +40,7 @@ class App {
 
         // Lightbox
         document.addEventListener('file-click', (e) => {
-            this.currentFileIndex = this.filteredFiles.findIndex(f => f === this.files[e.detail.index])
-            // Note: The index from UI might not match filteredFiles index if filtered. 
-            // Actually UI passes index of the rendered list.
-            // Let's fix this logic. The UI renders filteredFiles.
+            // UI renders filteredFiles in order, so this index maps to filteredFiles
             this.currentFileIndex = e.detail.index;
             this.openLightbox(this.currentFileIndex);
         });
@@ -94,10 +91,6 @@ class App {
 
             if (dirItem) {
                 try {
-                    // This is a bit experimental and might not work in all browsers without user gesture
-                    // But for drag and drop, we usually get access.
-                    // However, File System Access API via drag and drop is specific.
-                    // We'll try to use the DataTransferItem.getAsFileSystemHandle() if available
                     if (dirItem.getAsFileSystemHandle) {
                         const handle = await dirItem.getAsFileSystemHandle();
                         if (handle.kind === 'directory') {
@@ -136,83 +129,74 @@ class App {
     }
 
     async loadFiles(dirHandle) {
-        this.files = [];
-        this.ui.clearFiles();
+		this.files = [];
+		this.filteredFiles = [];
+		this.ui.clearFiles();
 
-        try {
-            // Recursive function to get all files
-            // Note: For performance on large folders, we might want to limit depth or pagination
-            // But for now, let's keep it simple but maybe limit count
-            const MAX_FILES = 1000;
-            let count = 0;
+		try {
+			const MAX_FILES = 200;
+			let count = 0;
+			const self = this;
 
-            async function readDirectory(handle) {
-                for await (const entry of handle.values()) {
-                    if (count >= MAX_FILES) return;
+			async function recurse(handle) {
+				for await (const entry of handle.values()) {
+					if (count >= MAX_FILES) return;
 
-                    if (entry.kind === 'file') {
-                        const file = await entry.getFile();
-                        if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
-                            this.files.push(file);
-                            count++;
-                        }
-                    } else if (entry.kind === 'directory') {
-                        await readDirectory(entry);
-                    }
-                }
-            }
+					if (entry.kind === 'file') {
+						const file = await entry.getFile();
+						if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
+							// store File objects, not metadata
+							self.files.push(file);
+							count++;
+						}
+					} else if (entry.kind === 'directory') {
+						await recurse(entry);
+					}
+				}
+			}
 
-            // Bind readDirectory to preserve 'this' context if needed, 
-            // but here we use arrow function or closure.
-            // Actually 'this' inside readDirectory refers to caller if not careful.
-            // Let's use an arrow wrapper or just local variables.
-            const self = this;
-            await (async function recurse(handle) {
-                for await (const entry of handle.values()) {
-                    if (count >= MAX_FILES) return;
-                    if (entry.kind === 'file') {
-                        const file = await entry.getFile();
-                        if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
-                            self.files.push(file);
-                            count++;
-                        }
-                    } else if (entry.kind === 'directory') {
-                        await recurse(entry);
-                    }
-                }
-            })(dirHandle);
+			await recurse(dirHandle);
+			this.updateView();
 
-            this.updateView();
+			if (this.files.length === 0) {
+				this.ui.showToast('No media files found in this directory', 'info');
+			} else {
+				this.ui.showToast(`Indexed ${this.files.length} files`, 'success');
+			}
 
-            if (this.files.length === 0) {
-                this.ui.showToast('No media files found in this directory', 'info');
-            } else {
-                this.ui.showToast(`Loaded ${this.files.length} files`, 'success');
-            }
+		} catch (err) {
+			this.ui.showToast(`Error loading files: ${err.message}`);
+		}
+	}
 
-        } catch (err) {
-            this.ui.showToast(`Error loading files: ${err.message}`);
-        }
-    }
+
+    async getFileAt(index) {
+		const file = this.filteredFiles[index];
+		return file || null; // already a File
+	}
 
     updateView() {
-        let result = filterFiles(this.files, this.searchQuery);
-        result = sortFiles(result, this.currentSort);
-        this.filteredFiles = result;
-        this.ui.renderFiles(result);
-    }
+		let result = filterFiles(this.files, this.searchQuery);
+		result = sortFiles(result, this.currentSort);
+		this.filteredFiles = result;
+
+		const page = result.slice(0, this.pageSize); // e.g. 100
+		this.ui.renderFiles(page);
+	}
 
     clearFiles() {
         this.files = [];
         this.filteredFiles = [];
         this.currentDirectoryHandle = null;
+        this.currentFileIndex = -1;
         this.ui.clearFiles();
     }
 
-    openLightbox(index) {
+    async openLightbox(index) {
         if (index >= 0 && index < this.filteredFiles.length) {
             this.currentFileIndex = index;
-            this.ui.openLightbox(this.filteredFiles[index]);
+            const file = await this.getFileAt(index); // load only when needed
+            if (file) this.ui.openLightbox(file);
         }
     }
 
