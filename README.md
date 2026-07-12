@@ -1,53 +1,46 @@
-# Local Media Browser
+# Web Gallery v2
 
-A modern, lightweight web application for browsing and viewing local media files (images and videos). Built with vanilla JavaScript, CSS, and HTML5.
+Remote media gallery for Windows: an ASP.NET Core server runs on the machine that owns the media; any browser on localhost or your Tailscale network types a server path and browses that machine's images, video, and audio.
 
-![Local Media Browser Screenshot](https://via.placeholder.com/800x400?text=Local+Media+Browser+Preview)
+See [DESIGN.md](DESIGN.md) for the architecture and [analysis-report.md](analysis-report.md) for how the project got here.
 
-## Features
+## Highlights
 
-- **📂 Local File Access**: Securely browse local directories using the File System Access API.
-- **🖼️ Modern UI**: Clean, responsive grid layout with a masonry-style design.
-- **🌙 Dark Mode**: Built-in dark mode support that persists user preference.
-- **🔍 Search & Filter**: Real-time filtering of files by name.
-- **⚡ Sorting**: Sort files by Name (A-Z, Z-A) or Size (Smallest, Largest).
-- **📽️ Lightbox Viewer**: Full-screen media viewer for images and videos with keyboard navigation.
-- **🖱️ Drag & Drop**: Drag a folder directly onto the page to open it.
+- **Remote browsing** — type a server-side path (e.g. `D:\Photos`), or click drives/roots and breadcrumbs.
+- **Hybrid transport** — WebSocket control plane for listings; HTTP with Range requests for media, so video seeking and browser caching just work.
+- **Explorer's thumbnails** — served via the Windows Shell thumbnail API (`IShellItemImageFactory`), including video frames. No separate thumbnail store.
+- **No pagination, no crashes** — the client virtualizes the grid: only viewport-adjacent cells exist in the DOM, and nothing uses `URL.createObjectURL`, so memory stays flat on huge folders.
+- Search, sort, lightbox with keyboard nav, dark/light theme.
 
-## How to Run
+## Running
 
-Due to browser security restrictions (CORS), this application must be served via a local web server. It will not work if you simply open `index.html` directly.
+Requires the .NET 10 SDK, Windows.
 
-### Prerequisites
-- Python 3.x (recommended) OR Node.js
+```powershell
+cd server
 
-### Quick Start (Python)
-1. Open a terminal in the project directory.
-2. Run the following command:
-   ```bash
-   python -m http.server 8000
-   ```
-3. Open your browser and navigate to: [http://localhost:8000](http://localhost:8000)
+# Dev / personal use: everything browsable (localhost or behind Tailscale only!)
+$env:WEBGALLERY_FULL_ACCESS = "1"
+dotnet run
 
-### Quick Start (Node.js)
-1. Install `http-server` globally (if not already installed):
-   ```bash
-   npm install -g http-server
-   ```
-2. Run the server:
-   ```bash
-   http-server .
-   ```
-3. Open the URL shown in the terminal.
+# Or restricted mode: allowlist specific directories
+$env:WEBGALLERY_ROOTS = "D:\Photos;E:\Media"
+dotnet run
+```
 
-## Browser Support
-This application uses the **File System Access API**, which is currently supported in:
-- Google Chrome
-- Microsoft Edge
-- Opera
-- Brave
+Open http://localhost:5210. To reach it over Tailscale, also set:
 
-*Note: Firefox and Safari do not currently support the File System Access API.*
+```powershell
+$env:ASPNETCORE_URLS = "http://0.0.0.0:5210"
+```
+
+## Security model
+
+- If neither `WEBGALLERY_FULL_ACCESS` nor `WEBGALLERY_ROOTS` is set, the server fails closed — every request returns a setup hint.
+- In restricted mode, paths are canonicalized and prefix-checked against the roots (`..` tricks and `D:\PhotosEvil`-style bypasses are blocked).
+- Media and thumbnail endpoints only serve whitelisted media extensions; there are no write/delete endpoints.
+- The app has no authentication — the network boundary (localhost / Tailscale ACLs) is the access control. Do not expose it to the open internet.
 
 ## License
+
 MIT

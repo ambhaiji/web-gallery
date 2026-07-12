@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Gallery</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div id="connBanner" class="conn-banner hidden">Connection lost — reconnecting…</div>
+
+    <header class="topbar">
+        <div class="brand">🖼️ Web Gallery <span id="modeBadge" class="mode-badge"></span></div>
+        <div class="pathbar">
+            <button id="upBtn" title="Up one level" disabled>↑</button>
+            <input id="pathInput" type="text" spellcheck="false"
+                   placeholder="Type a server path, e.g. D:\Photos, and press Enter">
+            <button id="goBtn">Go</button>
+        </div>
+        <div class="controls">
+            <input id="searchInput" type="search" placeholder="Filter…">
+            <select id="sortSelect">
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="size-desc">Largest</option>
+                <option value="size-asc">Smallest</option>
+                <option value="date-desc">Newest</option>
+                <option value="date-asc">Oldest</option>
+            </select>
+            <button id="themeToggle" title="Toggle theme">🌓</button>
+        </div>
+    </header>
+
+    <nav class="subbar">
+        <div id="origins" class="origins"></div>
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div id="stats" class="stats"></div>
+    </nav>
+
+    <main id="gridScroller" class="grid-scroller"></main>
+
+    <div id="lightbox" class="lightbox">
+        <button class="lb-close" title="Close (Esc)">✕</button>
+        <button class="lb-prev" title="Previous (←)">‹</button>
+        <div class="lb-stage"></div>
+        <button class="lb-next" title="Next (→)">›</button>
+        <div class="lb-caption"></div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -69,8 +69,8 @@ Status legend: ⬜ open · 🔶 superseded by the v2 direction below · ✅ done
 - 🔶 **R1 — Fix or discard `performance-branch`.** As-is it only regresses the file cap. *Superseded: the v2 direction (server-based streaming + client virtualization) replaces this branch's approach entirely; recommend deleting the branch.*
 - ⬜ **R2 — Fix the object-URL leak on `main`.** Revoke every `createObjectURL` when the element leaves the DOM / lightbox closes. Still worth doing even if v2 lands, as `main` is the working app until then.
 - ⬜ **R3 — Prune dead branches.** Delete `legacy-default`, `feat/media-gallery-app`, and `server-media-gallery` (all reachable from `beta-server-media-gallery`). Tag `beta-server-media-gallery`'s tip (e.g. `archive/ts-app`) and delete the branch too if the TS app is officially dead — or keep it as the starting point for v2 (see below).
-- ⬜ **R4 — If reviving the server version: lock the API to a configured root directory** and tighten CORS before anything else. This becomes mandatory under the v2 remote-viewing direction.
-- ⬜ **R5 — Fix the thumbnail cache-key collision** (key by full path hash, not basename) in any server implementation.
+- ✅ **R4 — If reviving the server version: lock the API to a configured root directory** and tighten CORS before anything else. *Done in v2 (`server/Services/PathGuard.cs`): roots allowlist with canonicalization, fail-closed default, `WEBGALLERY_FULL_ACCESS` dev override; client is served same-origin so there is no CORS surface at all.*
+- ✅ **R5 — Fix the thumbnail cache-key collision** (key by full path hash, not basename) in any server implementation. *Moot in v2: the app keeps no thumbnail store — the Windows Shell cache (keyed by the Shell itself) is the only cache layer.*
 
 ## v2 direction (owner requirements, reviewed 2026-07-12)
 
