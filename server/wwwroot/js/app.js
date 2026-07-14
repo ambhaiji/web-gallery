@@ -1,7 +1,7 @@
 import { WsClient } from './ws.js';
 import { VirtualGrid } from './grid.js';
 import { Lightbox } from './lightbox.js';
-import { thumbUrl, metaUrl, debounce, formatSize, formatDuration, plural, extOf, sortEntries } from './util.js';
+import { mediaUrl, thumbUrl, metaUrl, debounce, formatSize, formatDuration, plural, extOf, sortEntries } from './util.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -18,7 +18,7 @@ class App {
         this.durations = new Map(); // path -> seconds | null | Promise
 
         this.ws = new WsClient({ onStatus: (up) => this.onConnection(up) });
-        this.lightbox = new Lightbox($('#lightbox'));
+        this.lightbox = new Lightbox($('#lightbox'), { onCopy: (item) => this.copyLink(item) });
         this.grid = new VirtualGrid($('#gridScroller'), {
             renderCell: (item, el) => this.renderCell(item, el),
         });
@@ -228,6 +228,19 @@ class App {
             });
         }
 
+        if (!item.dir) {
+            const copy = document.createElement('button');
+            copy.className = 'cell-copy';
+            copy.title = 'Copy media link';
+            copy.setAttribute('aria-label', `Copy media link for ${item.name}`);
+            copy.textContent = '🔗';
+            copy.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.copyLink(item);
+            });
+            el.appendChild(copy);
+        }
+
         el.addEventListener('click', () => {
             this.hideTooltip();
             if (item.dir) {
@@ -298,6 +311,28 @@ class App {
 
     hideTooltip() {
         $('#tooltip').classList.remove('show');
+    }
+
+    // Absolute URL so it can be pasted into a media player (VLC, mpv) on another device.
+    async copyLink(item) {
+        const url = new URL(mediaUrl(item.path), location.href).href;
+        let copied = false;
+        try {
+            await navigator.clipboard.writeText(url);
+            copied = true;
+        } catch {
+            // Clipboard API unavailable (plain http over LAN/Tailscale) or rejected — fall back
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = url;
+                ta.style.cssText = 'position:fixed;opacity:0';
+                document.body.appendChild(ta);
+                ta.select();
+                copied = document.execCommand('copy');
+                ta.remove();
+            } catch { /* fall through */ }
+        }
+        this.toast(copied ? `Link copied: ${item.name}` : 'Could not copy link', copied ? 'info' : 'error');
     }
 
     iconFor(item) {

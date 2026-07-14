@@ -186,6 +186,27 @@ button:disabled { opacity: .4; cursor: default; }
     font-size: 52px;
 }
 
+.cell-copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .55);
+    color: #fff;
+    font-size: 14px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+}
+.cell:hover .cell-copy, .cell:focus-within .cell-copy { display: flex; }
+.cell-copy:hover { background: rgba(0, 0, 0, .8); }
+
 .cell-label {
     padding: 6px 10px 7px;
     border-top: 1px solid var(--border);
@@ -319,6 +340,7 @@ button:disabled { opacity: .4; cursor: default; }
 }
 .lightbox button:hover { background: rgba(255, 255, 255, .25); }
 .lb-close { top: 18px; right: 18px; }
+.lb-copy { top: 18px; right: 76px; font-size: 17px; }
 .lb-prev { left: 18px; top: 50%; transform: translateY(-50%); }
 .lb-next { right: 18px; top: 50%; transform: translateY(-50%); }
 

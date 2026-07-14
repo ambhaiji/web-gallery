@@ -34,6 +34,10 @@ Open http://localhost:5210. To reach it over Tailscale, also set:
 $env:ASPNETCORE_URLS = "http://0.0.0.0:5210"
 ```
 
+Instead of setting variables each time, copy [server/.env.example](server/.env.example)
+to `server/.env` and uncomment what you need — it documents every flag. `.env` is
+gitignored; real environment variables always take precedence over it.
+
 ## Security model
 
 - If neither `WEBGALLERY_FULL_ACCESS` nor `WEBGALLERY_ROOTS` is set, the server fails closed — every request returns a setup hint.

@@ -1,6 +1,8 @@
 using System.Net.WebSockets;
 using WebGallery.Services;
 
+var dotEnvFile = DotEnv.Load(); // before the builder so env-based config sees .env values
+
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://localhost:5210");
 
@@ -11,6 +13,8 @@ builder.Services.AddSingleton<MediaMetaService>();
 builder.Services.AddSingleton<WsHandler>();
 
 var app = builder.Build();
+
+if (dotEnvFile is not null) app.Logger.LogInformation("Loaded environment from {File}", dotEnvFile);
 
 var guard = app.Services.GetRequiredService<PathGuard>();
 app.Logger.LogInformation(

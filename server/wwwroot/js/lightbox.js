@@ -3,13 +3,17 @@
 import { mediaUrl } from './util.js';
 
 export class Lightbox {
-    constructor(root) {
+    constructor(root, { onCopy } = {}) {
         this.root = root;
         this.stage = root.querySelector('.lb-stage');
         this.caption = root.querySelector('.lb-caption');
         this.items = [];
         this.index = -1;
 
+        root.querySelector('.lb-copy').addEventListener('click', () => {
+            const item = this.items[this.index];
+            if (item) onCopy?.(item);
+        });
         root.querySelector('.lb-close').addEventListener('click', () => this.close());
         root.querySelector('.lb-prev').addEventListener('click', () => this.step(-1));
         root.querySelector('.lb-next').addEventListener('click', () => this.step(1));
