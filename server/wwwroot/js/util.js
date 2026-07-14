@@ -1,5 +1,6 @@
 export const mediaUrl = (path) => `/api/media?path=${encodeURIComponent(path)}`;
 export const thumbUrl = (path, size = 256) => `/api/thumb?path=${encodeURIComponent(path)}&size=${size}`;
+export const metaUrl = (path) => `/api/meta?path=${encodeURIComponent(path)}`;
 
 export function debounce(fn, ms) {
     let timer;
@@ -15,6 +16,22 @@ export function formatSize(bytes) {
     const i = Math.min(units.length - 1, Math.floor(Math.log2(bytes) / 10));
     return `${(bytes / 2 ** (10 * i)).toFixed(i ? 1 : 0)} ${units[i]}`;
 }
+
+export function formatDuration(seconds) {
+    if (seconds == null || !isFinite(seconds)) return '';
+    const s = Math.round(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export const extOf = (name) => {
+    const i = name.lastIndexOf('.');
+    return i > 0 ? name.slice(i + 1).toUpperCase() : '';
+};
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 

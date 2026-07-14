@@ -7,6 +7,7 @@ builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ??
 builder.Services.AddSingleton<PathGuard>();
 builder.Services.AddSingleton<FileSystemService>();
 builder.Services.AddSingleton<ThumbnailService>();
+builder.Services.AddSingleton<MediaMetaService>();
 builder.Services.AddSingleton<WsHandler>();
 
 var app = builder.Build();
@@ -21,7 +22,11 @@ app.Logger.LogInformation(
     string.Join("; ", guard.Roots));
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // Tiny first-party files: always revalidate (ETag/304) so UI updates land immediately.
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+});
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
 // Control plane
@@ -63,6 +68,19 @@ app.MapGet("/api/thumb", async (string? path, int? size, PathGuard pathGuard, Th
 
     ctx.Response.Headers.CacheControl = "private, max-age=3600";
     return Results.File(jpeg, "image/jpeg");
+});
+
+// Media metadata (duration) from the Shell property system; video/audio only
+app.MapGet("/api/meta", (string? path, PathGuard pathGuard, MediaMetaService meta, HttpContext ctx) =>
+{
+    var full = pathGuard.Resolve(path, out var reason);
+    if (full is null) return Results.Problem(reason, statusCode: StatusCodes.Status403Forbidden);
+    if (!MediaTypes.TryGet(full, out var kind, out _) || kind == "image")
+        return Results.Json(new { duration = (double?)null });
+    if (!File.Exists(full)) return Results.NotFound();
+
+    ctx.Response.Headers.CacheControl = "private, max-age=3600";
+    return Results.Json(new { duration = meta.GetDurationSeconds(full) });
 });
 
 app.Run();

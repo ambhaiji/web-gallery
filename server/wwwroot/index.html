@@ -12,14 +12,14 @@
     <header class="topbar">
         <div class="brand">🖼️ Web Gallery <span id="modeBadge" class="mode-badge"></span></div>
         <div class="pathbar">
-            <button id="upBtn" title="Up one level" disabled>↑</button>
-            <input id="pathInput" type="text" spellcheck="false"
+            <button id="upBtn" title="Up one level" aria-label="Up one level" disabled>↑</button>
+            <input id="pathInput" type="text" spellcheck="false" aria-label="Server path"
                    placeholder="Type a server path, e.g. D:\Photos, and press Enter">
             <button id="goBtn">Go</button>
         </div>
         <div class="controls">
-            <input id="searchInput" type="search" placeholder="Filter…">
-            <select id="sortSelect">
+            <input id="searchInput" type="search" placeholder="Filter…" aria-label="Filter files">
+            <select id="sortSelect" aria-label="Sort order">
                 <option value="name-asc">Name A–Z</option>
                 <option value="name-desc">Name Z–A</option>
                 <option value="size-desc">Largest</option>
@@ -27,7 +27,7 @@
                 <option value="date-desc">Newest</option>
                 <option value="date-asc">Oldest</option>
             </select>
-            <button id="themeToggle" title="Toggle theme">🌓</button>
+            <button id="themeToggle" title="Toggle theme" aria-label="Toggle theme">🌓</button>
         </div>
     </header>
 
@@ -37,17 +37,28 @@
         <div id="stats" class="stats"></div>
     </nav>
 
-    <main id="gridScroller" class="grid-scroller"></main>
+    <main id="gridScroller" class="grid-scroller">
+        <div id="emptyState" class="empty-state hidden">
+            <div class="empty-icon">📂</div>
+            <div class="empty-title"></div>
+            <button class="empty-action hidden">Clear filter</button>
+        </div>
+        <div id="skeleton" class="skeleton hidden" aria-hidden="true">
+            <div></div><div></div><div></div><div></div>
+            <div></div><div></div><div></div><div></div>
+        </div>
+    </main>
 
     <div id="lightbox" class="lightbox">
-        <button class="lb-close" title="Close (Esc)">✕</button>
-        <button class="lb-prev" title="Previous (←)">‹</button>
+        <button class="lb-close" title="Close (Esc)" aria-label="Close">✕</button>
+        <button class="lb-prev" title="Previous (←)" aria-label="Previous">‹</button>
         <div class="lb-stage"></div>
-        <button class="lb-next" title="Next (→)">›</button>
+        <button class="lb-next" title="Next (→)" aria-label="Next">›</button>
         <div class="lb-caption"></div>
     </div>
 
-    <div id="toast" class="toast"></div>
+    <div id="tooltip" class="tooltip" role="tooltip"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <script type="module" src="js/app.js"></script>
 </body>
