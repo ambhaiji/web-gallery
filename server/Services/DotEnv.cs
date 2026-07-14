@@ -4,15 +4,26 @@ namespace WebGallery.Services;
 /// Minimal .env loader. Looks for a .env file in the working directory, then next to the
 /// executable; the first one found wins. Lines are KEY=VALUE; blank lines and #-comments
 /// are ignored. Real environment variables always take precedence over .env values.
+///
+/// WEBGALLERY_DOTENV overrides which file is loaded: set it to another file name/path
+/// (e.g. ".env.test") to load that instead, or to "skip" to load no file at all —
+/// useful for test/automation runs that must not pick up the owner's .env.
 /// </summary>
 public static class DotEnv
 {
     public static string? Load()
     {
+        var selector = Environment.GetEnvironmentVariable("WEBGALLERY_DOTENV");
+        if (selector is not null &&
+            (selector.Equals("skip", StringComparison.OrdinalIgnoreCase) ||
+             selector.Equals("none", StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        var fileName = string.IsNullOrWhiteSpace(selector) ? ".env" : selector.Trim();
         var candidates = new[]
         {
-            Path.Combine(Directory.GetCurrentDirectory(), ".env"),
-            Path.Combine(AppContext.BaseDirectory, ".env"),
+            Path.Combine(Directory.GetCurrentDirectory(), fileName),
+            Path.Combine(AppContext.BaseDirectory, fileName),
         };
 
         var file = candidates.FirstOrDefault(File.Exists);
