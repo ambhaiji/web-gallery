@@ -186,36 +186,37 @@ button:disabled { opacity: .4; cursor: default; }
     font-size: 52px;
 }
 
-.cell-copy {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, .55);
-    color: #fff;
-    font-size: 14px;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    z-index: 2;
-}
-.cell:hover .cell-copy, .cell:focus-within .cell-copy { display: flex; }
-.cell-copy:hover { background: rgba(0, 0, 0, .8); }
-
 .cell-label {
-    padding: 6px 10px 7px;
+    padding: 6px 6px 7px 10px;
     border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+}
+.cell-text {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-height: 44px;
+}
+.cell-copy {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    font-size: 14px;
+    opacity: .45;
+    display: flex;
+    align-items: center;
     justify-content: center;
 }
+.cell-copy:hover, .cell-copy:focus-visible { opacity: 1; background: var(--border); }
 .cell-name {
     font-size: 12.5px;
     white-space: nowrap;

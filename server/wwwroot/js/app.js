@@ -215,18 +215,15 @@ class App {
 
         const label = document.createElement('div');
         label.className = 'cell-label';
+
+        const text = document.createElement('div');
+        text.className = 'cell-text';
         const name = Object.assign(document.createElement('div'),
             { className: 'cell-name', textContent: item.name });
         const meta = Object.assign(document.createElement('div'),
             { className: 'cell-meta', textContent: this.metaText(item) });
-        label.append(name, meta);
-        el.appendChild(label);
-
-        if (!item.dir && (item.kind === 'video' || item.kind === 'audio')) {
-            this.withDuration(item, (d) => {
-                if (meta.isConnected) meta.textContent = this.metaText(item, d);
-            });
-        }
+        text.append(name, meta);
+        label.appendChild(text);
 
         if (!item.dir) {
             const copy = document.createElement('button');
@@ -238,7 +235,14 @@ class App {
                 e.stopPropagation();
                 this.copyLink(item);
             });
-            el.appendChild(copy);
+            label.appendChild(copy);
+        }
+        el.appendChild(label);
+
+        if (!item.dir && (item.kind === 'video' || item.kind === 'audio')) {
+            this.withDuration(item, (d) => {
+                if (meta.isConnected) meta.textContent = this.metaText(item, d);
+            });
         }
 
         el.addEventListener('click', () => {
