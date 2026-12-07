@@ -82,7 +82,7 @@ html, body {
 }
 .skip-link:focus { top: 10px; }
 
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 
 .conn-banner {
@@ -830,6 +830,9 @@ select:focus { border-color: var(--signal); outline: none; }
     user-select: none;
     -webkit-user-select: none;
 }
+.lb-image { cursor: zoom-in; }
+.lb-stage.is-zoomed, .lb-stage.is-zoomed .lb-image { cursor: grab; }
+.lb-stage.is-panning, .lb-stage.is-panning .lb-image { cursor: grabbing; }
 
 .lb-audio-card {
     width: min(460px, 92vw);
