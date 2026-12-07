@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using Microsoft.AspNetCore.StaticFiles;
 using WebGallery.Services;
 
 var dotEnvFile = DotEnv.Load(); // before the builder so env-based config sees .env values
@@ -25,11 +26,27 @@ app.Logger.LogInformation(
             : "Access mode: NOT CONFIGURED — all requests will fail. " + PathGuard.SetupHint,
     string.Join("; ", guard.Roots));
 
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
+
+var contentTypes = new FileExtensionContentTypeProvider();
+contentTypes.Mappings[".webmanifest"] = "application/manifest+json";
+
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
+    ContentTypeProvider = contentTypes,
     // Tiny first-party files: always revalidate (ETag/304) so UI updates land immediately.
-    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+    OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers.CacheControl = "no-cache";
+        if (ctx.File.Name.Equals("sw.js", StringComparison.OrdinalIgnoreCase))
+            ctx.Context.Response.Headers["Service-Worker-Allowed"] = "/";
+    },
 });
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
