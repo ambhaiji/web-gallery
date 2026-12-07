@@ -61,7 +61,7 @@ public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsH
         }
         finally
         {
-            activeListCts?.Cancel();
+            try { activeListCts?.Cancel(); } catch (ObjectDisposedException) { }
         }
     }
 

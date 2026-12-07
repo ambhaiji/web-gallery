@@ -345,16 +345,22 @@ public sealed class MdnsService : BackgroundService
         var answerIp = SelectResponseIp(nics, remote.Address);
         var legacyMode = remote.Port != MdnsPort;
         var replyId = legacyMode ? txId : (ushort)0;
+        var questionBytes = legacyMode ? packet.AsSpan(12, offset - 12).ToArray() : [];
+        var replyFlags = legacyMode ? (ushort)(0x8400 | (flags & 0x0100)) : (ushort)0x8400;
+
         var reply = BuildResponse(
             replyId,
+            replyFlags,
             answerIp,
             DefaultTtl,
             includeHostA: wantHostA,
-            includeHostNsec: wantHostA || wantHostAaaaOnly,
+            includeHostNsec: !legacyMode && (wantHostA || wantHostAaaaOnly),
             includeServiceEnum: wantServiceEnum,
             includeServicePtr: wantServicePtr,
             includeInstance: wantInstance || wantServicePtr,
-            legacyUnicast: legacyMode);
+            legacyUnicast: legacyMode,
+            legacyQdCount: legacyMode ? qdCount : (ushort)0,
+            legacyQuestions: questionBytes);
 
         if (reply.Length == 0) return;
 
@@ -363,8 +369,12 @@ public sealed class MdnsService : BackgroundService
 
         if (!IPAddress.IsLoopback(remote.Address) && !nics.Any(n => n.IPv4.Equals(remote.Address)))
         {
-            _log.LogInformation("mDNS answered {Host} query from {Remote} -> {Ip} ({Proto})",
-                _hostName, remote, answerIp, isV6 ? "IPv6" : "IPv4");
+            _log.LogInformation("mDNS answered {Host} ({Kind}) from {Remote} -> {Ip} ({Mode})",
+                _hostName,
+                wantHostA ? "A" : (wantHostAaaaOnly ? "AAAA-NODATA" : "DNS-SD"),
+                remote,
+                answerIp,
+                legacyMode ? "legacy-unicast" : (isV6 ? "IPv6-mcast" : "IPv4-mcast"));
         }
     }
 
@@ -379,6 +389,7 @@ public sealed class MdnsService : BackgroundService
         {
             var packet = BuildResponse(
                 txId: 0,
+                responseFlags: 0x8400,
                 ip: nic.IPv4,
                 ttl: ttl,
                 includeHostA: true,
@@ -386,7 +397,9 @@ public sealed class MdnsService : BackgroundService
                 includeServiceEnum: true,
                 includeServicePtr: true,
                 includeInstance: true,
-                legacyUnicast: false);
+                legacyUnicast: false,
+                legacyQdCount: 0,
+                legacyQuestions: []);
 
             if (v4Client is not null)
             {
@@ -412,6 +425,7 @@ public sealed class MdnsService : BackgroundService
 
     private byte[] BuildResponse(
         ushort txId,
+        ushort responseFlags,
         IPAddress ip,
         uint ttl,
         bool includeHostA,
@@ -419,7 +433,9 @@ public sealed class MdnsService : BackgroundService
         bool includeServiceEnum,
         bool includeServicePtr,
         bool includeInstance,
-        bool legacyUnicast)
+        bool legacyUnicast,
+        ushort legacyQdCount,
+        byte[] legacyQuestions)
     {
         var answers = new List<byte[]>();
         var additionals = new List<byte[]>();
@@ -460,16 +476,19 @@ public sealed class MdnsService : BackgroundService
                 additionals.Add(BuildARecord(_hostName, ip, effectiveTtl, flushClass));
         }
 
-        if (answers.Count == 0 && additionals.Count == 0) return [];
+        // For legacy unicast AAAA queries, a valid NOERROR/NODATA reply has 0 answers + echoed question
+        if (!legacyUnicast && answers.Count == 0 && additionals.Count == 0) return [];
 
         using var ms = new MemoryStream(512);
         WriteUInt16(ms, txId);
-        WriteUInt16(ms, 0x8400); // QR=1, AA=1
-        WriteUInt16(ms, 0);
+        WriteUInt16(ms, responseFlags);
+        WriteUInt16(ms, legacyQdCount);
         WriteUInt16(ms, (ushort)answers.Count);
         WriteUInt16(ms, 0);
         WriteUInt16(ms, (ushort)additionals.Count);
 
+        if (legacyQdCount > 0 && legacyQuestions.Length > 0)
+            ms.Write(legacyQuestions);
         foreach (var rr in answers) ms.Write(rr);
         foreach (var rr in additionals) ms.Write(rr);
         return ms.ToArray();
