@@ -81,7 +81,7 @@ export class VirtualGrid {
             this.padX = pad;
             this.cols = 1;
             this.cellWidth = Math.max(160, viewportWidth - pad * 2);
-            this.cellHeight = isMobile ? Math.max(60, this.listRowHeight) : this.listRowHeight;
+            this.cellHeight = isMobile ? Math.max(68, this.listRowHeight) : this.listRowHeight;
             return;
         }
 

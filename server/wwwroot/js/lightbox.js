@@ -17,11 +17,13 @@ export class Lightbox {
 
         this.stage = root.querySelector('.lb-stage');
         this.titleEl = root.querySelector('#lbTitle');
+        this.footerTitleEl = root.querySelector('.lb-footer-title');
         this.counterEl = root.querySelector('.lb-counter');
         this.metaEl = root.querySelector('.lb-meta');
         this.infoPanel = root.querySelector('.lb-info');
         this.infoList = root.querySelector('.lb-info-list');
         this.infoBtn = root.querySelector('.lb-info-btn');
+        this.infoCloseBtn = root.querySelector('.lb-info-close');
         this.downloadLink = root.querySelector('.lb-download');
         this.shareBtn = root.querySelector('.lb-share');
         this.copyBtn = root.querySelector('.lb-copy');
@@ -65,6 +67,10 @@ export class Lightbox {
             } catch { /* user cancelled */ }
         });
         this.infoBtn?.addEventListener('click', () => this.toggleInfo());
+        if (this.infoCloseBtn) {
+            this.infoCloseBtn.appendChild(svgIcon('close', 16));
+            this.infoCloseBtn.addEventListener('click', () => this.toggleInfo(false));
+        }
         this.closeBtn?.addEventListener('click', () => this.close());
         this.prevBtn?.addEventListener('click', () => this.step(-1));
         this.nextBtn?.addEventListener('click', () => this.step(1));
@@ -162,6 +168,7 @@ export class Lightbox {
         if (this.nextBtn) this.nextBtn.hidden = !multiple;
 
         if (this.titleEl) this.titleEl.textContent = item.name;
+        if (this.footerTitleEl) this.footerTitleEl.textContent = item.name;
         if (this.counterEl) this.counterEl.textContent = `${this.index + 1} / ${this.items.length}`;
         if (this.downloadLink) {
             this.downloadLink.href = url;
@@ -271,22 +278,22 @@ export class Lightbox {
     renderInfo(item, duration) {
         if (!this.infoList) return;
         const rows = [
-            ['File name', item.name],
-            ['Kind', `${item.kind[0].toUpperCase()}${item.kind.slice(1)} (${extOf(item.name) || 'Unknown'})`],
-            ['Size', formatSize(item.size) || '0 B'],
+            ['File name', item.name, true],
+            ['Kind', `${item.kind[0].toUpperCase()}${item.kind.slice(1)} (${extOf(item.name) || 'Unknown'})`, false],
+            ['Size', formatSize(item.size) || '0 B', false],
         ];
-        if (duration) rows.push(['Duration', formatDuration(duration)]);
-        if (item.mtime) rows.push(['Modified', formatDate(item.mtime)]);
-        if (item.relDir) rows.push(['Subfolder', item.relDir]);
-        rows.push(['Server path', item.path]);
+        if (duration) rows.push(['Duration', formatDuration(duration), false]);
+        if (item.mtime) rows.push(['Modified', formatDate(item.mtime), false]);
+        if (item.relDir) rows.push(['Subfolder', item.relDir, true]);
+        rows.push(['Server path', item.path, true]);
 
-        const nodes = rows.map(([k, v]) => {
+        const nodes = rows.map(([k, v, full]) => {
             const dt = document.createElement('dt');
             dt.textContent = k;
             const dd = document.createElement('dd');
             dd.textContent = v;
             const wrap = document.createElement('div');
-            wrap.className = 'lb-info-row';
+            wrap.className = `lb-info-row${full ? ' full' : ''}`;
             wrap.append(dt, dd);
             return wrap;
         });
