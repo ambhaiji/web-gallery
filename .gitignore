@@ -10,3 +10,5 @@ Thumbs.db
 .idea/
 *.log
 __pycache__/
+test-media/
+.worktrees/
