@@ -8,16 +8,16 @@ namespace WebGallery.Services;
 
 /// <summary>
 /// Zero-dependency RFC 6762 (mDNS) + RFC 6763 (DNS-SD) responder.
-/// Broadcasts & answers queries for `<hostname>.local` (default: `webgallery.local`)
-/// and `_https._tcp.local` on multicast group 224.0.0.251:5353 across active physical LAN IPv4 interfaces.
-///
-/// Virtual/tunnel adapters (WSL, Hyper-V, Docker, VirtualBox, VMware, Loopback, APIPA) are excluded
-/// by default so phones on the LAN always receive the reachable LAN IPv4 address.
+/// Listens on BOTH IPv4 (224.0.0.251:5353) and IPv6 (ff02::fb:5353) multicast groups so
+/// Windows, macOS, iOS, and Android devices can resolve `<hostname>.local` (default: `webgallery.local`)
+/// immediately regardless of whether the client sends mDNS queries over IPv4 or IPv6.
 /// </summary>
 public sealed class MdnsService : BackgroundService
 {
-    private static readonly IPAddress MulticastAddr = IPAddress.Parse("224.0.0.251");
-    private static readonly IPEndPoint MulticastEp = new(MulticastAddr, 5353);
+    private static readonly IPAddress MulticastV4 = IPAddress.Parse("224.0.0.251");
+    private static readonly IPAddress MulticastV6 = IPAddress.Parse("ff02::fb");
+    private static readonly IPEndPoint MulticastEpV4 = new(MulticastV4, 5353);
+    private static readonly IPEndPoint MulticastEpV6 = new(MulticastV6, 5353);
     private const int MdnsPort = 5353;
 
     private const ushort TypeA = 1;
@@ -32,14 +32,14 @@ public sealed class MdnsService : BackgroundService
     private const ushort ClassInFlush = 0x8001;
     private const uint DefaultTtl = 120;
 
-    private readonly string _hostName;      // e.g. "webgallery.local"
-    private readonly string _serviceType;   // "_https._tcp.local" or "_http._tcp.local"
-    private readonly string _serviceInstance; // "Web Gallery._https._tcp.local"
+    private readonly string _hostName;
+    private readonly string _serviceType;
+    private readonly string _serviceInstance;
     private readonly ushort _servicePort;
     private readonly IPAddress? _explicitIp;
     private readonly ILogger<MdnsService> _log;
 
-    private sealed record InterfaceSocket(string Name, IPAddress Address, IPAddress Mask, UdpClient Client);
+    private sealed record LanNic(string Name, IPAddress IPv4, IPAddress Mask, int? IPv6Index);
 
     public string HostName => _hostName;
 
@@ -69,115 +69,127 @@ public sealed class MdnsService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var sockets = OpenInterfaceSockets();
-        if (sockets.Count == 0)
+        var nics = DiscoverLanInterfaces();
+        if (nics.Count == 0)
         {
             _log.LogWarning("mDNS: no eligible IPv4 LAN interfaces found; {Host} will not be broadcast.", _hostName);
             return;
         }
 
-        _log.LogInformation("mDNS active: advertising {Host} -> {Ips} (service {Svc} port {Port})",
+        using var v4Client = TryOpenV4Socket(nics);
+        using var v6Client = TryOpenV6Socket(nics);
+
+        if (v4Client is null && v6Client is null)
+        {
+            _log.LogWarning("mDNS: failed to open UDP 5353 sockets; {Host} will not be broadcast.", _hostName);
+            return;
+        }
+
+        _log.LogInformation("mDNS active ({Stack}): advertising {Host} -> {Ips} (service {Svc} port {Port})",
+            (v4Client is not null && v6Client is not null) ? "IPv4+IPv6" : (v4Client is not null ? "IPv4" : "IPv6"),
             _hostName,
-            string.Join(", ", sockets.Select(s => $"{s.Address} ({s.Name})")),
+            string.Join(", ", nics.Select(n => $"{n.IPv4} ({n.Name})")),
             _serviceType,
             _servicePort);
 
         try
         {
-            // RFC 6762 §8.3: initial unsolicited announcements (0s, 1s, 3s)
-            await AnnounceAllAsync(sockets, DefaultTtl, stoppingToken);
+            // RFC 6762 §8.3: initial unsolicited announcements (0s, 1s, 3s) + gentle 60s refresh
+            await AnnounceAllAsync(v4Client, v6Client, nics, DefaultTtl, stoppingToken);
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await Task.Delay(1000, stoppingToken);
-                    await AnnounceAllAsync(sockets, DefaultTtl, stoppingToken);
+                    await AnnounceAllAsync(v4Client, v6Client, nics, DefaultTtl, stoppingToken);
                     await Task.Delay(2000, stoppingToken);
-                    await AnnounceAllAsync(sockets, DefaultTtl, stoppingToken);
+                    await AnnounceAllAsync(v4Client, v6Client, nics, DefaultTtl, stoppingToken);
+                    while (!stoppingToken.IsCancellationRequested)
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken);
+                        await AnnounceAllAsync(v4Client, v6Client, nics, DefaultTtl, stoppingToken);
+                    }
                 }
                 catch (OperationCanceledException) { }
             }, stoppingToken);
 
-            // Listen on every bound LAN socket concurrently
-            var tasks = sockets.Select(s => ListenLoopAsync(s, stoppingToken)).ToArray();
+            var tasks = new List<Task>();
+            if (v4Client is not null) tasks.Add(ListenLoopAsync(v4Client, isV6: false, nics, stoppingToken));
+            if (v6Client is not null) tasks.Add(ListenLoopAsync(v6Client, isV6: true, nics, stoppingToken));
             await Task.WhenAll(tasks);
         }
         catch (OperationCanceledException) { }
         finally
         {
-            // RFC 6762 §10.1: send TTL=0 goodbye packet so LAN devices drop cached entries immediately
             try
             {
                 using var byeCts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-                await AnnounceAllAsync(sockets, ttl: 0, byeCts.Token);
+                await AnnounceAllAsync(v4Client, v6Client, nics, ttl: 0, byeCts.Token);
             }
             catch { }
-
-            foreach (var s in sockets)
-            {
-                try { s.Client.Dispose(); } catch { }
-            }
         }
     }
 
-    private List<InterfaceSocket> OpenInterfaceSockets()
+    private UdpClient? TryOpenV4Socket(List<LanNic> nics)
     {
-        var result = new List<InterfaceSocket>();
-        var candidates = DiscoverLanInterfaces();
-
-        foreach (var (name, ip, mask) in candidates)
+        try
         {
-            try
+            var client = new UdpClient(AddressFamily.InterNetwork);
+            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            client.ExclusiveAddressUse = false;
+            // Bind IPAddress.Any:5353 so Winsock delivers inbound multicast 224.0.0.251 packets from all LAN hosts
+            client.Client.Bind(new IPEndPoint(IPAddress.Any, MdnsPort));
+            foreach (var nic in nics)
             {
-                var client = new UdpClient();
-                client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                client.ExclusiveAddressUse = false;
-                client.Client.Bind(new IPEndPoint(ip, MdnsPort));
-                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, ip.GetAddressBytes());
-                client.JoinMulticastGroup(MulticastAddr, ip);
-                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
-                client.MulticastLoopback = true;
-                result.Add(new InterfaceSocket(name, ip, mask, client));
+                try { client.JoinMulticastGroup(MulticastV4, nic.IPv4); }
+                catch (Exception ex) { _log.LogDebug(ex, "mDNS IPv4 join failed on {Name}", nic.Name); }
             }
-            catch (Exception ex)
-            {
-                _log.LogDebug(ex, "mDNS: could not bind interface {Name} ({Ip})", name, ip);
-            }
+            client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, nics[0].IPv4.GetAddressBytes());
+            client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
+            client.MulticastLoopback = true;
+            return client;
         }
-
-        // Fallback: single IPAddress.Any listener if per-IP bind failed
-        if (result.Count == 0 && candidates.Count > 0)
+        catch (Exception ex)
         {
-            try
-            {
-                var primary = candidates[0];
-                var client = new UdpClient();
-                client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                client.ExclusiveAddressUse = false;
-                client.Client.Bind(new IPEndPoint(IPAddress.Any, MdnsPort));
-                foreach (var (_, ip, _) in candidates)
-                {
-                    try { client.JoinMulticastGroup(MulticastAddr, ip); } catch { }
-                }
-                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
-                client.MulticastLoopback = true;
-                result.Add(new InterfaceSocket(primary.Name, primary.Address, primary.Mask, client));
-            }
-            catch (Exception ex)
-            {
-                _log.LogWarning(ex, "mDNS: failed to bind UDP port 5353.");
-            }
+            _log.LogWarning(ex, "mDNS: could not open IPv4 UDP 5353 socket.");
+            return null;
         }
-
-        return result;
     }
 
-    private List<(string Name, IPAddress Address, IPAddress Mask)> DiscoverLanInterfaces()
+    private UdpClient? TryOpenV6Socket(List<LanNic> nics)
     {
-        var list = new List<(string, IPAddress, IPAddress)>();
+        try
+        {
+            var v6Indices = nics.Where(n => n.IPv6Index.HasValue).Select(n => n.IPv6Index!.Value).Distinct().ToList();
+            if (v6Indices.Count == 0) return null;
+
+            var client = new UdpClient(AddressFamily.InterNetworkV6);
+            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            client.ExclusiveAddressUse = false;
+            client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, MdnsPort));
+            foreach (var idx in v6Indices)
+            {
+                try { client.JoinMulticastGroup(idx, MulticastV6); }
+                catch (Exception ex) { _log.LogDebug(ex, "mDNS IPv6 join failed on ifIndex {Idx}", idx); }
+            }
+            client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, BitConverter.GetBytes(v6Indices[0]));
+            client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastTimeToLive, 255);
+            client.MulticastLoopback = true;
+            return client;
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "mDNS: IPv6 multicast socket unavailable (continuing with IPv4).");
+            return null;
+        }
+    }
+
+    private List<LanNic> DiscoverLanInterfaces()
+    {
+        var list = new List<LanNic>();
         if (_explicitIp is not null)
         {
-            list.Add(("explicit", _explicitIp, IPAddress.Parse("255.255.255.0")));
+            list.Add(new LanNic("explicit", _explicitIp, IPAddress.Parse("255.255.255.0"), null));
             return list;
         }
 
@@ -192,14 +204,18 @@ public sealed class MdnsService : BackgroundService
                 var label = $"{nic.Name} {nic.Description}";
                 if (IsVirtualAdapter(label)) continue;
 
-                foreach (var uni in nic.GetIPProperties().UnicastAddresses)
+                var props = nic.GetIPProperties();
+                int? v6Idx = null;
+                try { v6Idx = props.GetIPv6Properties()?.Index; } catch { }
+
+                foreach (var uni in props.UnicastAddresses)
                 {
                     if (uni.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     var str = uni.Address.ToString();
                     if (str.StartsWith("127.", StringComparison.Ordinal) ||
                         str.StartsWith("169.254.", StringComparison.Ordinal)) continue;
 
-                    list.Add((nic.Name, uni.Address, uni.IPv4Mask ?? IPAddress.Parse("255.255.255.0")));
+                    list.Add(new LanNic(nic.Name, uni.Address, uni.IPv4Mask ?? IPAddress.Parse("255.255.255.0"), v6Idx));
                 }
             }
         }
@@ -221,14 +237,34 @@ public sealed class MdnsService : BackgroundService
         return false;
     }
 
-    private async Task ListenLoopAsync(InterfaceSocket iface, CancellationToken ct)
+    private static IPAddress SelectResponseIp(List<LanNic> nics, IPAddress remote)
+    {
+        if (remote.AddressFamily == AddressFamily.InterNetwork && nics.Count > 1)
+        {
+            var rBytes = remote.GetAddressBytes();
+            foreach (var nic in nics)
+            {
+                var iBytes = nic.IPv4.GetAddressBytes();
+                var mBytes = nic.Mask.GetAddressBytes();
+                bool match = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    if ((rBytes[i] & mBytes[i]) != (iBytes[i] & mBytes[i])) { match = false; break; }
+                }
+                if (match) return nic.IPv4;
+            }
+        }
+        return nics[0].IPv4;
+    }
+
+    private async Task ListenLoopAsync(UdpClient client, bool isV6, List<LanNic> nics, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             UdpReceiveResult rx;
             try
             {
-                rx = await iface.Client.ReceiveAsync(ct);
+                rx = await client.ReceiveAsync(ct);
             }
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
@@ -236,7 +272,7 @@ public sealed class MdnsService : BackgroundService
 
             try
             {
-                await HandlePacketAsync(iface, rx.Buffer, rx.RemoteEndPoint, ct);
+                await HandlePacketAsync(client, isV6, nics, rx.Buffer, rx.RemoteEndPoint, ct);
             }
             catch (Exception ex)
             {
@@ -245,14 +281,20 @@ public sealed class MdnsService : BackgroundService
         }
     }
 
-    private async Task HandlePacketAsync(InterfaceSocket iface, byte[] packet, IPEndPoint remote, CancellationToken ct)
+    private async Task HandlePacketAsync(
+        UdpClient client,
+        bool isV6,
+        List<LanNic> nics,
+        byte[] packet,
+        IPEndPoint remote,
+        CancellationToken ct)
     {
         if (packet.Length < 12) return;
 
         var txId = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(0, 2));
         var flags = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(2, 2));
         var isResponse = (flags & 0x8000) != 0;
-        if (isResponse) return; // ignore responses from other hosts
+        if (isResponse) return;
 
         var qdCount = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(4, 2));
         if (qdCount == 0 || qdCount > 32) return;
@@ -263,7 +305,7 @@ public sealed class MdnsService : BackgroundService
         bool wantServicePtr = false;
         bool wantServiceEnum = false;
         bool wantInstance = false;
-        bool wantUnicast = remote.Port != MdnsPort; // RFC 6762 §6.7 legacy one-shot unicast query
+        bool wantUnicast = remote.Port != MdnsPort;
 
         for (int i = 0; i < qdCount; i++)
         {
@@ -300,11 +342,12 @@ public sealed class MdnsService : BackgroundService
         if (!wantHostA && !wantHostAaaaOnly && !wantServicePtr && !wantServiceEnum && !wantInstance)
             return;
 
+        var answerIp = SelectResponseIp(nics, remote.Address);
         var legacyMode = remote.Port != MdnsPort;
         var replyId = legacyMode ? txId : (ushort)0;
         var reply = BuildResponse(
             replyId,
-            iface.Address,
+            answerIp,
             DefaultTtl,
             includeHostA: wantHostA,
             includeHostNsec: wantHostA || wantHostAaaaOnly,
@@ -315,17 +358,28 @@ public sealed class MdnsService : BackgroundService
 
         if (reply.Length == 0) return;
 
-        var target = wantUnicast ? remote : MulticastEp;
-        await iface.Client.SendAsync(reply, target, ct);
+        var target = wantUnicast ? remote : (isV6 ? MulticastEpV6 : MulticastEpV4);
+        await client.SendAsync(reply, target, ct);
+
+        if (!IPAddress.IsLoopback(remote.Address) && !nics.Any(n => n.IPv4.Equals(remote.Address)))
+        {
+            _log.LogInformation("mDNS answered {Host} query from {Remote} -> {Ip} ({Proto})",
+                _hostName, remote, answerIp, isV6 ? "IPv6" : "IPv4");
+        }
     }
 
-    private async Task AnnounceAllAsync(List<InterfaceSocket> sockets, uint ttl, CancellationToken ct)
+    private async Task AnnounceAllAsync(
+        UdpClient? v4Client,
+        UdpClient? v6Client,
+        List<LanNic> nics,
+        uint ttl,
+        CancellationToken ct)
     {
-        foreach (var s in sockets)
+        foreach (var nic in nics)
         {
             var packet = BuildResponse(
                 txId: 0,
-                ip: s.Address,
+                ip: nic.IPv4,
                 ttl: ttl,
                 includeHostA: true,
                 includeHostNsec: ttl > 0,
@@ -334,8 +388,25 @@ public sealed class MdnsService : BackgroundService
                 includeInstance: true,
                 legacyUnicast: false);
 
-            try { await s.Client.SendAsync(packet, MulticastEp, ct); }
-            catch { }
+            if (v4Client is not null)
+            {
+                try
+                {
+                    v4Client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, nic.IPv4.GetAddressBytes());
+                    await v4Client.SendAsync(packet, MulticastEpV4, ct);
+                }
+                catch { }
+            }
+
+            if (v6Client is not null && nic.IPv6Index.HasValue)
+            {
+                try
+                {
+                    v6Client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, BitConverter.GetBytes(nic.IPv6Index.Value));
+                    await v6Client.SendAsync(packet, MulticastEpV6, ct);
+                }
+                catch { }
+            }
         }
     }
 
@@ -358,8 +429,6 @@ public sealed class MdnsService : BackgroundService
         if (includeHostA)
             answers.Add(BuildARecord(_hostName, ip, effectiveTtl, flushClass));
 
-        // RFC 6762 §6.1: negative NSEC record proving only Type A exists for webgallery.local
-        // Prevents 2–5s AAAA lookup stalls on iOS Safari & Windows 11.
         if (includeHostNsec)
         {
             var nsec = BuildNsecRecord(_hostName, TypeA, effectiveTtl, flushClass);
@@ -395,10 +464,10 @@ public sealed class MdnsService : BackgroundService
 
         using var ms = new MemoryStream(512);
         WriteUInt16(ms, txId);
-        WriteUInt16(ms, 0x8400); // QR=1 (response), AA=1 (authoritative)
-        WriteUInt16(ms, 0);      // QDCOUNT=0 (RFC 6762 §6)
+        WriteUInt16(ms, 0x8400); // QR=1, AA=1
+        WriteUInt16(ms, 0);
         WriteUInt16(ms, (ushort)answers.Count);
-        WriteUInt16(ms, 0);      // NSCOUNT=0
+        WriteUInt16(ms, 0);
         WriteUInt16(ms, (ushort)additionals.Count);
 
         foreach (var rr in answers) ms.Write(rr);
@@ -406,23 +475,18 @@ public sealed class MdnsService : BackgroundService
         return ms.ToArray();
     }
 
-    private static byte[] BuildARecord(string name, IPAddress ip, uint ttl, ushort rrClass)
-    {
-        var rdata = ip.GetAddressBytes();
-        return BuildRecord(name, TypeA, rrClass, ttl, rdata);
-    }
+    private static byte[] BuildARecord(string name, IPAddress ip, uint ttl, ushort rrClass) =>
+        BuildRecord(name, TypeA, rrClass, ttl, ip.GetAddressBytes());
 
-    private static byte[] BuildPtrRecord(string name, string target, uint ttl, ushort rrClass)
-    {
-        return BuildRecord(name, TypePtr, rrClass, ttl, EncodeName(target));
-    }
+    private static byte[] BuildPtrRecord(string name, string target, uint ttl, ushort rrClass) =>
+        BuildRecord(name, TypePtr, rrClass, ttl, EncodeName(target));
 
     private static byte[] BuildSrvRecord(string name, string targetHost, ushort port, uint ttl, ushort rrClass)
     {
         using var ms = new MemoryStream();
-        WriteUInt16(ms, 0);    // priority
-        WriteUInt16(ms, 0);    // weight
-        WriteUInt16(ms, port); // port
+        WriteUInt16(ms, 0);
+        WriteUInt16(ms, 0);
+        WriteUInt16(ms, port);
         ms.Write(EncodeName(targetHost));
         return BuildRecord(name, TypeSrv, rrClass, ttl, ms.ToArray());
     }
@@ -443,7 +507,6 @@ public sealed class MdnsService : BackgroundService
     {
         using var ms = new MemoryStream();
         ms.Write(EncodeName(name));
-        // Type Bit Map: window block 0, bitmap length 1 byte, bit for Type A (type 1 -> bit 6 of byte 0 = 0x40)
         ms.WriteByte(0);
         ms.WriteByte(1);
         ms.WriteByte((byte)(0x80 >> presentType));
