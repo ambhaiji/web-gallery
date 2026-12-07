@@ -92,7 +92,7 @@ html, body {
 }
 .skip-link:focus { top: 12px; }
 
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 
 .conn-banner {
     background: var(--danger);
@@ -886,6 +886,9 @@ select:focus { border-color: var(--accent); outline: none; }
     user-select: none;
     -webkit-user-select: none;
 }
+.lb-image { cursor: zoom-in; }
+.lb-stage.is-zoomed, .lb-stage.is-zoomed .lb-image { cursor: grab; }
+.lb-stage.is-panning, .lb-stage.is-panning .lb-image { cursor: grabbing; }
 
 .lb-video {
     width: auto;

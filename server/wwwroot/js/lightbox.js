@@ -37,6 +37,8 @@ export class Lightbox {
         this.panX = 0;
         this.panY = 0;
         this.gesture = null;
+        this.mousePan = null;
+        this.suppressStageClick = false;
         this.lastTapTime = 0;
 
         if (this.shareBtn && typeof navigator.share !== 'function') {
@@ -67,24 +69,44 @@ export class Lightbox {
         this.nextBtn?.addEventListener('click', () => this.step(1));
         this.zoomResetBtn?.addEventListener('click', () => this.resetZoom());
 
-        // Backdrop click closes (only if clicking directly on stage background, not media/buttons)
+        // Backdrop click closes; double-click/double-tap zooms in/out anchored at pointer
         this.stage.addEventListener('click', (e) => {
+            if (this.suppressStageClick) {
+                this.suppressStageClick = false;
+                return;
+            }
             if (e.target === this.stage) {
                 this.close();
-            } else if (e.target.tagName === 'IMG' && this.zoom === 1) {
-                // Single tap toggles HUD on mobile/desktop without interfering with double-tap
+            } else if (e.target.tagName === 'IMG') {
                 const now = Date.now();
                 if (now - this.lastTapTime < 280) {
                     this.lastTapTime = 0;
-                    this.toggleZoom();
+                    this.toggleZoom(e.clientX, e.clientY);
                 } else {
                     this.lastTapTime = now;
-                    setTimeout(() => {
-                        if (this.lastTapTime === now && this.isOpen() && this.zoom === 1) {
-                            this.root.classList.toggle('hud-hidden');
-                        }
-                    }, 290);
+                    if (this.zoom === 1) {
+                        setTimeout(() => {
+                            if (this.lastTapTime === now && this.isOpen() && this.zoom === 1) {
+                                this.root.classList.toggle('hud-hidden');
+                            }
+                        }, 290);
+                    }
                 }
+            }
+        });
+
+        // Desktop scroll-to-zoom (cursor-anchored, Chrome/Firefox/Safari compatible)
+        this.stage.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+
+        // Desktop touch-like mouse-drag panning while zoomed in
+        this.stage.addEventListener('mousedown', (e) => this.onMouseDown(e));
+
+        window.addEventListener('resize', () => {
+            if (!this.isOpen() || this.zoom <= 1) return;
+            const img = this.stage.querySelector('img.lb-image');
+            if (img) {
+                this.clampPan(img);
+                this.applyZoom(img);
             }
         });
 
@@ -283,16 +305,51 @@ export class Lightbox {
         }
     }
 
-    toggleZoom() {
+    clampPan(img) {
+        if (!img || this.zoom <= 1) {
+            this.panX = 0;
+            this.panY = 0;
+            return;
+        }
+        const scaledW = img.offsetWidth * this.zoom;
+        const scaledH = img.offsetHeight * this.zoom;
+        const maxX = Math.max(0, (scaledW - this.stage.clientWidth) / 2);
+        const maxY = Math.max(0, (scaledH - this.stage.clientHeight) / 2);
+        this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+        this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+    }
+
+    zoomAt(nextZoom, clientX = null, clientY = null) {
+        const img = this.stage.querySelector('img.lb-image');
+        if (!img) return;
+        const prevZoom = this.zoom;
+        const clamped = Math.max(1, Math.min(6, nextZoom));
+        if (clamped <= 1.02) {
+            this.resetZoom();
+            return;
+        }
+
+        if (clientX !== null && clientY !== null) {
+            const rect = this.stage.getBoundingClientRect();
+            const ox = clientX - (rect.left + rect.width / 2);
+            const oy = clientY - (rect.top + rect.height / 2);
+            const ratio = clamped / prevZoom;
+            this.panX = ox - (ox - this.panX) * ratio;
+            this.panY = oy - (oy - this.panY) * ratio;
+        }
+
+        this.zoom = clamped;
+        this.clampPan(img);
+        this.applyZoom(img);
+    }
+
+    toggleZoom(clientX = null, clientY = null) {
         const img = this.stage.querySelector('img.lb-image');
         if (!img) return;
         if (this.zoom > 1) {
             this.resetZoom();
         } else {
-            this.zoom = 2.2;
-            this.panX = 0;
-            this.panY = 0;
-            this.applyZoom(img);
+            this.zoomAt(2.5, clientX, clientY);
         }
     }
 
@@ -300,6 +357,7 @@ export class Lightbox {
         this.zoom = 1;
         this.panX = 0;
         this.panY = 0;
+        this.stage.classList.remove('is-zoomed', 'is-panning');
         const img = this.stage.querySelector('img.lb-image');
         if (img) {
             img.style.transform = '';
@@ -310,10 +368,71 @@ export class Lightbox {
 
     applyZoom(img) {
         img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.zoom})`;
+        this.stage.classList.toggle('is-zoomed', this.zoom > 1.01);
         if (this.zoomResetBtn) {
             this.zoomResetBtn.hidden = this.zoom <= 1.01;
             this.zoomResetBtn.textContent = `${Math.round(this.zoom * 100)}%`;
         }
+    }
+
+    onWheel(e) {
+        if (!this.isOpen()) return;
+        const img = this.stage.querySelector('img.lb-image');
+        if (!img) return;
+        e.preventDefault();
+
+        // Normalize Firefox line-mode (deltaMode === 1) and clamp spikes
+        let dy = e.deltaY;
+        if (e.deltaMode === 1) dy *= 18;
+        else if (e.deltaMode === 2) dy *= 300;
+        dy = Math.max(-200, Math.min(200, dy));
+
+        const intensity = e.ctrlKey ? 0.01 : 0.0022;
+        const factor = Math.exp(-dy * intensity);
+        this.zoomAt(this.zoom * factor, e.clientX, e.clientY);
+    }
+
+    onMouseDown(e) {
+        if (!this.isOpen() || e.button !== 0 || this.zoom <= 1) return;
+        const img = this.stage.querySelector('img.lb-image');
+        if (!img) return;
+        e.preventDefault();
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const startPanX = this.panX;
+        const startPanY = this.panY;
+        let moved = false;
+
+        const onMove = (ev) => {
+            const dx = ev.clientX - startX;
+            const dy = ev.clientY - startY;
+            if (!moved && Math.hypot(dx, dy) > 3) {
+                moved = true;
+                this.stage.classList.add('is-panning');
+            }
+            if (moved) {
+                this.panX = startPanX + dx;
+                this.panY = startPanY + dy;
+                this.clampPan(img);
+                this.applyZoom(img);
+            }
+        };
+
+        const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            window.removeEventListener('blur', onUp);
+            this.stage.classList.remove('is-panning');
+            if (moved) {
+                this.suppressStageClick = true;
+                setTimeout(() => { this.suppressStageClick = false; }, 60);
+            }
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        window.addEventListener('blur', onUp);
     }
 
     onTouchStart(e) {
@@ -369,8 +488,9 @@ export class Lightbox {
                 e.touches[0].clientX - e.touches[1].clientX,
                 e.touches[0].clientY - e.touches[1].clientY,
             );
-            this.zoom = Math.max(1, Math.min(4, this.gesture.startZoom * (dist / this.gesture.startDist)));
-            if (this.zoom <= 1.02) { this.zoom = 1; this.panX = 0; this.panY = 0; }
+            this.zoom = Math.max(1, Math.min(6, this.gesture.startZoom * (dist / this.gesture.startDist)));
+            if (this.zoom <= 1.02) { this.resetZoom(); return; }
+            this.clampPan(this.gesture.img);
             this.applyZoom(this.gesture.img);
             return;
         }
@@ -386,9 +506,9 @@ export class Lightbox {
             const img = this.stage.querySelector('img.lb-image');
             if (!img) return;
             e.preventDefault();
-            const maxPan = 220 * (this.zoom - 1);
-            this.panX = Math.max(-maxPan, Math.min(maxPan, this.gesture.startPanX + dx));
-            this.panY = Math.max(-maxPan, Math.min(maxPan, this.gesture.startPanY + dy));
+            this.panX = this.gesture.startPanX + dx;
+            this.panY = this.gesture.startPanY + dy;
+            this.clampPan(img);
             this.applyZoom(img);
             return;
         }
@@ -478,16 +598,13 @@ export class Lightbox {
             const img = this.stage.querySelector('img.lb-image');
             if (img) {
                 e.preventDefault();
-                this.zoom = Math.min(4, this.zoom + 0.5);
-                this.applyZoom(img);
+                this.zoomAt(this.zoom + 0.5);
             }
         } else if (e.key === '-') {
             const img = this.stage.querySelector('img.lb-image');
             if (img) {
                 e.preventDefault();
-                this.zoom = Math.max(1, this.zoom - 0.5);
-                if (this.zoom === 1) { this.panX = 0; this.panY = 0; }
-                this.applyZoom(img);
+                this.zoomAt(this.zoom - 0.5);
             }
         } else if (e.key === '0') {
             this.resetZoom();
