@@ -1,49 +1,43 @@
 # Web Gallery v2
 
-Remote media gallery for Windows: an ASP.NET Core server runs on the machine that owns the media; any browser on localhost or your Tailscale network types a server path and browses that machine's images, video, and audio.
+Remote media gallery PWA for Windows: an ASP.NET Core server runs on the machine that owns your media; any browser on localhost or your LAN/Tailscale network browses directories, flattens nested folders, views thumbnails in a virtualized grid or index list, and streams images, video, and audio over HTTPS.
 
-See [DESIGN.md](DESIGN.md) for the architecture and [analysis-report.md](analysis-report.md) for how the project got here.
+See [DESIGN.md](DESIGN.md) for architecture, [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md) for HTTPS & future Passkey plans, and [analysis-report.md](analysis-report.md) for project history.
 
 ## Highlights
 
-- **Remote browsing** — type a server-side path (e.g. `D:\Photos`), or click drives/roots and breadcrumbs.
-- **Hybrid transport** — WebSocket control plane for listings; HTTP with Range requests for media, so video seeking and browser caching just work.
-- **Explorer's thumbnails** — served via the Windows Shell thumbnail API (`IShellItemImageFactory`), including video frames. No separate thumbnail store.
-- **No pagination, no crashes** — the client virtualizes the grid: only viewport-adjacent cells exist in the DOM, and nothing uses `URL.createObjectURL`, so memory stays flat on huge folders.
-- Search, sort, lightbox with keyboard nav, dark/light theme.
+- **HTTPS-only Private Local Root CA** — built-in native .NET 10 local Root CA (`server/certs/webgallery-ca.crt`) with automatic 365-day SAN leaf certificates (iOS/Safari/Chrome/Firefox compliant) that auto-renew if your LAN IP changes. Zero media or directory data travels over plain HTTP.
+- **Installable PWA** — app-shell Service Worker (bypasses `/api/*` and `/ws` so HTTP Range seeking stays native), WCAG 2.2 AA accessibility, dark-first / system-theme Swiss Archival UI, 2-row desktop / 4-row mobile layout.
+- **Recursive Flatten** — toggle **Flatten** (`F`) to display all media across all nested subfolders in one virtualized view, with subfolder-aware filtering and Lightbox **Open containing folder** jump.
+- **Touch & Desktop Lightbox** — swipe navigation, swipe-down dismiss, pinch/double-tap zoom on mobile, cursor-anchored scroll-to-zoom + touch-like drag panning on desktop, strict media buffer teardown.
+- **Explorer thumbnails + EXIF fallback** — Windows Shell (`IShellItemImageFactory` STA `THUMBNAILONLY`) with EXIF-orientation-aware bicubic fallback for raster images.
 
-## Running
+## Running (HTTPS-Only Default)
 
-Requires the .NET 10 SDK, Windows.
+Requires the .NET 10 SDK on Windows.
 
 ```powershell
 cd server
 
-# Dev / personal use: everything browsable (localhost or behind Tailscale only!)
-$env:WEBGALLERY_FULL_ACCESS = "1"
-dotnet run
-
-# Or restricted mode: allowlist specific directories
+# Allowlist specific directories and listen on your LAN
 $env:WEBGALLERY_ROOTS = "D:\Photos;E:\Media"
+$env:WEBGALLERY_BIND = "0.0.0.0"
 dotnet run
 ```
 
-Open http://localhost:5210. To reach it over Tailscale, also set:
+1. **First-time device trust (once per device — eliminates "Accept the Risk"):**
+   - **Windows PC:** run `.\scripts\trust-local-ca.ps1` (imports `server\certs\webgallery-ca.crt` into `CurrentUser\Root`, no admin required).
+   - **Phone (iOS / Android):** open `http://<your-pc-ip>:5210/setup-https`, tap **Download Root CA**, and trust it in Settings (step-by-step guide is right on the page).
+2. **Open the HTTPS gallery:** `https://localhost:5211` or `https://<your-pc-ip>:5211`.
+3. *(Optional)* Once your devices trust the Root CA, set `WEBGALLERY_HTTP_PORT=0` to disable the plain HTTP onboarding port completely.
 
-```powershell
-$env:ASPNETCORE_URLS = "http://0.0.0.0:5210"
-```
+Copy [server/.env.example](server/.env.example) to `server/.env` to persist your settings (gitignored).
 
-Instead of setting variables each time, copy [server/.env.example](server/.env.example)
-to `server/.env` and uncomment what you need — it documents every flag. `.env` is
-gitignored; real environment variables always take precedence over it.
+## Security Model
 
-## Security model
-
-- If neither `WEBGALLERY_FULL_ACCESS` nor `WEBGALLERY_ROOTS` is set, the server fails closed — every request returns a setup hint.
-- In restricted mode, paths are canonicalized and prefix-checked against the roots (`..` tricks and `D:\PhotosEvil`-style bypasses are blocked).
-- Media and thumbnail endpoints only serve whitelisted media extensions; there are no write/delete endpoints.
-- The app has no authentication — the network boundary (localhost / Tailscale ACLs) is the access control. Do not expose it to the open internet.
+- **Fail-closed paths:** If neither `WEBGALLERY_FULL_ACCESS` nor `WEBGALLERY_ROOTS` is set, every request fails with a setup hint. Restricted mode canonicalizes paths with separator guards.
+- **HTTPS-only transfer:** Plain HTTP refuses `/api/*` and `/ws` with `426 Upgrade Required`, redirects browser navigation with `308` to HTTPS, and HTTPS responses enforce HSTS (`max-age=31536000`). Private CA keys (`server/certs/`) are gitignored and never served.
+- **Read-only media whitelist:** Only whitelisted image/video/audio extensions are listed or streamed; no write/delete endpoints exist.
 
 ## License
 
