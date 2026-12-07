@@ -1,48 +1,204 @@
 import { WsClient } from './ws.js';
 import { VirtualGrid } from './grid.js';
 import { Lightbox } from './lightbox.js';
-import { mediaUrl, thumbUrl, metaUrl, debounce, formatSize, formatDuration, plural, extOf, sortEntries } from './util.js';
+import {
+    mediaUrl, thumbUrl, metaUrl, debounce,
+    formatSize, formatDuration, formatDate, plural, extOf, sortEntries, svgIcon,
+} from './util.js';
 
 const $ = (sel) => document.querySelector(sel);
 
-const KIND_ICONS = { dir: '📁', audio: '🎵', video: '🎬', image: '🖼️' };
 const KIND_LABELS = { dir: 'Folder', audio: 'Audio', video: 'Video', image: 'Image' };
+const FILTER_DEFS = [
+    { key: 'all', label: 'All' },
+    { key: 'image', label: 'Images' },
+    { key: 'video', label: 'Videos' },
+    { key: 'audio', label: 'Audio' },
+    { key: 'dir', label: 'Folders' },
+];
 
-class App {
+const finePointer = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+class SwissApp {
     constructor() {
         this.entries = [];
         this.path = '';
         this.parent = '';
         this.query = '';
-        this.sort = 'name-asc';
-        this.durations = new Map(); // path -> seconds | null | Promise
+        this.kindFilter = 'all';
+        this.sort = localStorage.getItem('wgs-sort') || 'name-asc';
+        this.view = localStorage.getItem('wgs-view') || 'grid';
+        this.density = localStorage.getItem('wgs-density') || 'comfortable';
+        this.durations = new Map();
+        this.deferredInstall = null;
+        this.tooltipTimer = null;
+
+        this.mountIcons();
 
         this.ws = new WsClient({ onStatus: (up) => this.onConnection(up) });
-        this.lightbox = new Lightbox($('#lightbox'), { onCopy: (item) => this.copyLink(item) });
-        this.grid = new VirtualGrid($('#gridScroller'), {
-            renderCell: (item, el) => this.renderCell(item, el),
+        this.lightbox = new Lightbox($('#lightbox'), {
+            onCopy: (item) => this.copyLink(item),
+            getDuration: (item, cb) => this.withDuration(item, cb),
+            announce: (msg) => this.announce(msg),
+            onClose: ({ fromHistory, item }) => {
+                if (!fromHistory && history.state?.lb) history.back();
+                if (item) {
+                    const idx = this.visible.indexOf(item);
+                    if (idx >= 0) this.grid.focusIndex(idx);
+                }
+            },
         });
 
-        this.bind();
+        this.grid = new VirtualGrid($('#gridScroller'), {
+            view: this.view,
+            density: this.density,
+            aspectRatio: 0.72,
+            footerHeight: 56,
+            listRowHeight: 58,
+            gap: 10,
+            renderCell: (item, el, idx, ctx) => this.renderCell(item, el, idx, ctx),
+        });
+
+        this.syncDisplayControls();
         this.loadTheme();
+        this.bind();
+        this.registerPwa();
+    }
+
+    mountIcons() {
+        $('#upBtn').appendChild(svgIcon('up', 16));
+        $('#searchIconSlot').appendChild(svgIcon('search', 15));
+        $('#toggleToolsBtn').appendChild(svgIcon('path', 16));
+        $('#installBtn').appendChild(svgIcon('install', 16));
+        $('#emptyIconSlot').appendChild(svgIcon('folder', 36));
+
+        $('.lb-info-btn').appendChild(svgIcon('info', 18));
+        $('.lb-download').appendChild(svgIcon('download', 18));
+        $('.lb-share').appendChild(svgIcon('share', 17));
+        $('.lb-copy').appendChild(svgIcon('link', 17));
+        $('.lb-close').appendChild(svgIcon('close', 19));
+        $('.lb-prev').appendChild(svgIcon('prev', 22));
+        $('.lb-next').appendChild(svgIcon('next', 22));
     }
 
     bind() {
-        $('#goBtn').addEventListener('click', () => this.navigate($('#pathInput').value));
-        $('#pathInput').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') this.navigate(e.target.value);
+        $('#pathForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const val = $('#pathInput').value.trim();
+            if (val) this.navigate(val);
+            $('#pathForm').classList.remove('mobile-open');
+            $('#toggleToolsBtn').setAttribute('aria-expanded', 'false');
         });
         $('#upBtn').addEventListener('click', () => { if (this.parent) this.navigate(this.parent); });
+        $('#toggleToolsBtn').addEventListener('click', () => {
+            const open = $('#pathForm').classList.toggle('mobile-open');
+            $('#toggleToolsBtn').setAttribute('aria-expanded', String(open));
+            if (open) { $('#pathInput').focus(); $('#pathInput').select(); }
+        });
+
         $('#searchInput').addEventListener('input', debounce((e) => {
             this.query = e.target.value.trim().toLowerCase();
             this.refresh();
-        }, 150));
-        $('#sortSelect').addEventListener('change', (e) => {
+        }, 140));
+
+        const sortEl = $('#sortSelect');
+        sortEl.value = this.sort;
+        sortEl.addEventListener('change', (e) => {
             this.sort = e.target.value;
+            localStorage.setItem('wgs-sort', this.sort);
             this.refresh();
         });
+
+        for (const btn of document.querySelectorAll('[data-view]')) {
+            btn.addEventListener('click', () => this.setView(btn.dataset.view));
+        }
+        for (const btn of document.querySelectorAll('[data-density]')) {
+            btn.addEventListener('click', () => this.setDensity(btn.dataset.density));
+        }
+
         $('#themeToggle').addEventListener('click', () => this.toggleTheme());
+        $('#emptyState .empty-action').addEventListener('click', () => this.resetFilters());
+
         $('#gridScroller').addEventListener('scroll', () => this.hideTooltip(), { passive: true });
+        $('#tooltip').addEventListener('mouseenter', () => clearTimeout(this.tooltipTimer));
+        $('#tooltip').addEventListener('mouseleave', () => this.scheduleHideTooltip());
+
+        document.addEventListener('keydown', (e) => {
+            if (this.lightbox.isOpen()) return;
+            if (e.key === 'Escape') { this.hideTooltip(); return; }
+            const inInput = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+            if (inInput) return;
+            if (e.key === '/') {
+                e.preventDefault();
+                $('#searchInput').focus();
+                $('#searchInput').select();
+            } else if (e.key === 'g' || e.key === 'G') {
+                e.preventDefault();
+                $('#pathForm').classList.add('mobile-open');
+                $('#pathInput').focus();
+                $('#pathInput').select();
+            } else if (e.key === 'v' || e.key === 'V') {
+                e.preventDefault();
+                this.setView(this.view === 'grid' ? 'list' : 'grid');
+            } else if (e.altKey && e.key === 'ArrowUp' && this.parent) {
+                e.preventDefault();
+                this.navigate(this.parent);
+            }
+        });
+
+        window.addEventListener('popstate', (e) => {
+            if (this.lightbox.isOpen()) {
+                this.lightbox.close({ fromHistory: true });
+                return;
+            }
+            const targetPath = e.state?.path || new URLSearchParams(location.search).get('path');
+            if (targetPath && targetPath !== this.path) {
+                this.navigate(targetPath, { pushHistory: false });
+            }
+        });
+    }
+
+    registerPwa() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js').catch(() => {});
+        }
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            this.deferredInstall = e;
+            $('#installBtn').hidden = false;
+        });
+        $('#installBtn').addEventListener('click', async () => {
+            if (!this.deferredInstall) return;
+            this.deferredInstall.prompt();
+            await this.deferredInstall.userChoice;
+            this.deferredInstall = null;
+            $('#installBtn').hidden = true;
+        });
+    }
+
+    setView(view) {
+        this.view = view;
+        localStorage.setItem('wgs-view', view);
+        this.syncDisplayControls();
+        this.grid.setOptions({ view });
+        this.announce(`Switched to ${view === 'list' ? 'index list' : 'grid'} view`);
+    }
+
+    setDensity(density) {
+        this.density = density;
+        localStorage.setItem('wgs-density', density);
+        this.syncDisplayControls();
+        this.grid.setOptions({ density });
+    }
+
+    syncDisplayControls() {
+        for (const btn of document.querySelectorAll('[data-view]')) {
+            btn.setAttribute('aria-pressed', String(btn.dataset.view === this.view));
+        }
+        for (const btn of document.querySelectorAll('[data-density]')) {
+            btn.setAttribute('aria-pressed', String(btn.dataset.density === this.density));
+            btn.disabled = this.view === 'list';
+        }
     }
 
     async onConnection(up) {
@@ -51,8 +207,10 @@ class App {
         try {
             const res = await this.ws.request('drives');
             this.renderOrigins(res.entries, res.fullAccess);
-            if (!this.path && res.entries.length) this.navigate(res.entries[0].path);
-            else if (this.path) this.navigate(this.path); // re-sync after reconnect
+            const urlPath = new URLSearchParams(location.search).get('path');
+            if (!this.path && urlPath) this.navigate(urlPath, { pushHistory: false });
+            else if (!this.path && res.entries.length) this.navigate(res.entries[0].path, { pushHistory: false });
+            else if (this.path) this.navigate(this.path, { pushHistory: false });
         } catch (err) {
             this.toast(err.message, 'error');
         }
@@ -63,37 +221,48 @@ class App {
         box.replaceChildren();
         for (const o of origins) {
             const btn = document.createElement('button');
-            btn.className = 'origin-btn';
+            btn.type = 'button';
+            btn.className = 'origin-tab';
             btn.dataset.path = o.path;
-            btn.textContent = `💾 ${o.name}`;
+            btn.append(svgIcon('drive', 14), Object.assign(document.createElement('span'), { textContent: o.name }));
             btn.addEventListener('click', () => this.navigate(o.path));
             box.appendChild(btn);
         }
-        $('#modeBadge').textContent = fullAccess ? 'full access' : 'restricted';
-        $('#modeBadge').className = `mode-badge ${fullAccess ? 'full' : 'restricted'}`;
+        const badge = $('#modeBadge');
+        badge.hidden = false;
+        badge.textContent = fullAccess ? 'All drives' : 'Scoped';
+        badge.className = `mode-badge ${fullAccess ? 'full' : 'restricted'}`;
     }
 
     markActiveOrigin() {
-        for (const btn of document.querySelectorAll('.origin-btn')) {
+        for (const btn of document.querySelectorAll('.origin-tab')) {
             const p = btn.dataset.path;
-            btn.classList.toggle('active',
-                this.path.toLowerCase().startsWith(p.toLowerCase()));
+            btn.classList.toggle('active', this.path.toLowerCase().startsWith(p.toLowerCase()));
         }
     }
 
-    async navigate(path) {
+    async navigate(path, { pushHistory = true } = {}) {
         if (!path || !path.trim()) return;
         const loadingTimer = setTimeout(() => $('#skeleton').classList.remove('hidden'), 120);
         try {
             const res = await this.ws.request('list', { path: path.trim() });
+            const changed = res.path !== this.path;
             this.path = res.path;
             this.parent = res.parent;
             this.entries = res.entries;
+            if (changed) this.kindFilter = 'all';
+
             $('#pathInput').value = res.path;
             $('#upBtn').disabled = !res.parent;
             this.renderBreadcrumbs(res.path);
             this.markActiveOrigin();
             this.refresh();
+
+            const nextUrl = `?path=${encodeURIComponent(res.path)}`;
+            if (pushHistory) history.pushState({ path: res.path }, '', nextUrl);
+            else history.replaceState({ path: res.path }, '', nextUrl);
+
+            this.announce(`Opened ${res.path}, ${plural(res.entries.length, 'entry')}`);
         } catch (err) {
             this.toast(err.message, 'error');
         } finally {
@@ -102,12 +271,10 @@ class App {
         }
     }
 
-    // Collapsed: first segment › … › parent › current (full path in title)
     renderBreadcrumbs(path) {
         const box = $('#breadcrumbs');
         box.replaceChildren();
         box.title = path;
-
         const parts = path.split(/[\\/]/).filter(Boolean);
         const targets = parts.map((_, i) => parts.slice(0, i + 1).join('\\') + '\\');
 
@@ -122,36 +289,71 @@ class App {
         }
 
         shown.forEach((seg, i) => {
+            const li = document.createElement('li');
+            li.className = 'crumb-item';
+            const isLast = i === shown.length - 1;
             if (seg.target) {
                 const btn = document.createElement('button');
-                btn.className = 'crumb';
+                btn.type = 'button';
+                btn.className = `crumb${isLast ? ' current' : ''}`;
                 btn.textContent = seg.label;
+                if (isLast) btn.setAttribute('aria-current', 'page');
                 btn.addEventListener('click', () => this.navigate(seg.target));
-                box.appendChild(btn);
+                li.appendChild(btn);
             } else {
-                box.appendChild(Object.assign(document.createElement('span'),
-                    { className: 'crumb-ellipsis', textContent: '…' }));
+                li.appendChild(Object.assign(document.createElement('span'),
+                    { className: 'crumb-ellipsis', textContent: '…', 'aria-hidden': 'true' }));
             }
-            if (i < shown.length - 1) {
-                box.appendChild(Object.assign(document.createElement('span'),
-                    { className: 'crumb-sep', textContent: '›' }));
+            if (!isLast) {
+                li.appendChild(Object.assign(document.createElement('span'),
+                    { className: 'crumb-sep', textContent: '/', 'aria-hidden': 'true' }));
             }
+            box.appendChild(li);
         });
+        const wrap = box.parentElement;
+        if (wrap) requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; });
     }
 
     get visible() {
-        const filtered = this.query
-            ? this.entries.filter((e) => e.name.toLowerCase().includes(this.query))
-            : this.entries;
-        return sortEntries(filtered, this.sort);
+        let list = this.entries;
+        if (this.kindFilter !== 'all') list = list.filter((e) => e.kind === this.kindFilter);
+        if (this.query) list = list.filter((e) => e.name.toLowerCase().includes(this.query));
+        return sortEntries(list, this.sort);
     }
 
     refresh() {
         const items = this.visible;
+        this.renderTypeTabs();
         this.grid.setItems(items);
         this.renderStats(items);
         this.renderEmptyState(items);
         this.hideTooltip();
+    }
+
+    renderTypeTabs() {
+        const counts = { all: this.entries.length, image: 0, video: 0, audio: 0, dir: 0 };
+        for (const e of this.entries) if (counts[e.kind] !== undefined) counts[e.kind]++;
+
+        const box = $('#typeTabs');
+        box.replaceChildren();
+        for (const f of FILTER_DEFS) {
+            if (f.key !== 'all' && counts[f.key] === 0 && this.kindFilter !== f.key) continue;
+            const active = this.kindFilter === f.key;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `type-tab${active ? ' active' : ''}`;
+            btn.setAttribute('aria-pressed', String(active));
+            btn.append(
+                Object.assign(document.createElement('span'), { textContent: f.label }),
+                Object.assign(document.createElement('span'), { className: 'tab-count', textContent: String(counts[f.key]) }),
+            );
+            btn.addEventListener('click', () => {
+                this.kindFilter = f.key;
+                this.refresh();
+                this.announce(`Showing ${f.label}, ${plural(this.visible.length, 'item')}`);
+            });
+            box.appendChild(btn);
+        }
     }
 
     renderStats(items) {
@@ -159,106 +361,172 @@ class App {
         const files = items.length - dirs;
         const size = items.reduce((sum, e) => sum + (e.dir ? 0 : e.size), 0);
         const parts = [];
-        if (dirs) parts.push(plural(dirs, 'folder'));
+        if (dirs) parts.push(plural(dirs, 'dir'));
         if (files) parts.push(plural(files, 'file'));
         if (size) parts.push(formatSize(size));
-        $('#stats').textContent = parts.join(' · ');
+        $('#stats').textContent = parts.join('  /  ') || '0 items';
     }
 
     renderEmptyState(items) {
         const box = $('#emptyState');
-        if (items.length) {
-            box.classList.add('hidden');
-            return;
-        }
+        if (items.length) { box.classList.add('hidden'); return; }
         box.classList.remove('hidden');
-        if (this.query) {
-            box.querySelector('.empty-title').textContent = `No matches for “${this.query}”`;
+        const hasFilter = Boolean(this.query) || this.kindFilter !== 'all';
+        if (hasFilter) {
+            box.querySelector('.empty-title').textContent = 'No matching entries';
+            box.querySelector('.empty-desc').textContent = this.query
+                ? `No entries matched “${this.query}” in this directory.`
+                : 'No entries match the active media filter.';
             box.querySelector('.empty-action').classList.remove('hidden');
         } else {
-            box.querySelector('.empty-title').textContent = 'No media in this folder';
+            box.querySelector('.empty-title').textContent = 'Directory contains no supported media';
+            box.querySelector('.empty-desc').textContent = 'Select a subdirectory or enter another server path above.';
             box.querySelector('.empty-action').classList.add('hidden');
         }
     }
 
-    clearFilter() {
+    resetFilters() {
         $('#searchInput').value = '';
         this.query = '';
+        this.kindFilter = 'all';
         this.refresh();
     }
 
-    metaText(item, duration) {
-        const parts = [];
-        parts.push(item.dir ? 'Folder' : extOf(item.name) || KIND_LABELS[item.kind]);
-        if (!item.dir && item.size) parts.push(formatSize(item.size));
-        if (duration) parts.push(formatDuration(duration));
-        return parts.join(' · ');
-    }
+    renderCell(item, el, index, { view, isActive, thumbSize }) {
+        el.classList.add(item.dir ? 'cell-dir' : `cell-${item.kind}`);
 
-    renderCell(item, el) {
-        el.classList.add(item.dir ? 'cell-dir' : 'cell-file');
-        el.setAttribute('role', 'button');
-        el.setAttribute('aria-label',
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'cell-open';
+        openBtn.tabIndex = isActive ? 0 : -1;
+        openBtn.setAttribute('aria-label',
             `${item.name}, ${KIND_LABELS[item.kind] ?? 'file'}${item.size ? `, ${formatSize(item.size)}` : ''}`);
+
+        const mediaBox = document.createElement('div');
+        mediaBox.className = 'cell-media';
 
         if (!item.dir && (item.kind === 'image' || item.kind === 'video')) {
             const img = document.createElement('img');
             img.className = 'thumb';
             img.decoding = 'async';
-            img.alt = item.name;
-            img.src = thumbUrl(item.path);
-            img.onerror = () => img.replaceWith(this.iconFor(item));
-            el.appendChild(img);
+            img.alt = '';
+            img.src = thumbUrl(item.path, thumbSize);
+            img.onload = () => img.classList.add('loaded');
+            img.onerror = () => img.replaceWith(this.iconBox(item));
+            mediaBox.appendChild(img);
         } else {
-            el.appendChild(this.iconFor(item));
+            mediaBox.appendChild(this.iconBox(item));
         }
 
-        const label = document.createElement('div');
-        label.className = 'cell-label';
+        const cachedDur = (!item.dir && (item.kind === 'video' || item.kind === 'audio'))
+            ? (typeof this.durations.get(item.path) === 'number' ? this.durations.get(item.path) : null)
+            : null;
 
-        const text = document.createElement('div');
-        text.className = 'cell-text';
-        const name = Object.assign(document.createElement('div'),
-            { className: 'cell-name', textContent: item.name });
-        const meta = Object.assign(document.createElement('div'),
-            { className: 'cell-meta', textContent: this.metaText(item) });
-        text.append(name, meta);
-        label.appendChild(text);
+        let durTag = null;
+        if (view === 'grid' && !item.dir && (item.kind === 'video' || item.kind === 'audio')) {
+            durTag = document.createElement('span');
+            durTag.className = 'media-tag';
+            durTag.setAttribute('aria-hidden', 'true');
+            durTag.append(
+                svgIcon(item.kind === 'video' ? 'play' : 'audio', 10),
+                Object.assign(document.createElement('span'), {
+                    className: 'media-tag-text',
+                    textContent: cachedDur ? formatDuration(cachedDur) : (item.kind === 'video' ? 'VID' : 'AUD'),
+                }),
+            );
+            mediaBox.appendChild(durTag);
+        }
 
-        if (!item.dir) {
-            const copy = document.createElement('button');
-            copy.className = 'cell-copy';
-            copy.title = 'Copy media link';
-            copy.setAttribute('aria-label', `Copy media link for ${item.name}`);
-            copy.textContent = '🔗';
-            copy.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.copyLink(item);
+        const info = document.createElement('div');
+        info.className = 'cell-info';
+
+        const name = Object.assign(document.createElement('span'), {
+            className: 'cell-name',
+            textContent: item.name,
+        });
+
+        const spec = document.createElement('span');
+        spec.className = 'cell-spec';
+        const kindTag = Object.assign(document.createElement('span'), {
+            className: 'ext-tag',
+            textContent: item.dir ? 'DIR' : (extOf(item.name) || KIND_LABELS[item.kind]),
+        });
+        const sizeEl = Object.assign(document.createElement('span'), {
+            className: 'spec-size',
+            textContent: !item.dir && item.size ? formatSize(item.size) : '',
+        });
+        const durEl = Object.assign(document.createElement('span'), {
+            className: 'spec-dur',
+            textContent: cachedDur ? formatDuration(cachedDur) : '',
+        });
+        spec.append(kindTag, sizeEl, durEl);
+
+        if (view === 'list') {
+            const dateEl = Object.assign(document.createElement('span'), {
+                className: 'spec-date',
+                textContent: formatDate(item.mtime),
             });
-            label.appendChild(copy);
-        }
-        el.appendChild(label);
-
-        if (!item.dir && (item.kind === 'video' || item.kind === 'audio')) {
-            this.withDuration(item, (d) => {
-                if (meta.isConnected) meta.textContent = this.metaText(item, d);
-            });
+            info.append(name, spec, dateEl);
+        } else {
+            info.append(name, spec);
         }
 
-        el.addEventListener('click', () => {
+        openBtn.append(mediaBox, info);
+        openBtn.addEventListener('focus', () => this.grid.updateRovingTabindex(index));
+        openBtn.addEventListener('click', () => {
             this.hideTooltip();
             if (item.dir) {
                 this.navigate(item.path);
             } else {
                 const files = this.visible.filter((e) => !e.dir);
-                this.lightbox.open(files, files.indexOf(item));
+                const idx = files.indexOf(item);
+                if (idx >= 0) {
+                    history.pushState({ path: this.path, lb: true }, '');
+                    this.lightbox.open(files, idx, openBtn);
+                }
             }
         });
+        el.appendChild(openBtn);
 
-        el.addEventListener('mouseenter', () => this.showTooltip(el, item));
-        el.addEventListener('mouseleave', () => this.hideTooltip());
-        el.addEventListener('focus', () => this.showTooltip(el, item));
-        el.addEventListener('blur', () => this.hideTooltip());
+        if (!item.dir) {
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'cell-copy';
+            copy.title = 'Copy media link';
+            copy.setAttribute('aria-label', `Copy media link for ${item.name}`);
+            copy.appendChild(svgIcon('link', 14));
+            copy.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.copyLink(item);
+            });
+            el.appendChild(copy);
+        }
+
+        if (!item.dir && (item.kind === 'video' || item.kind === 'audio') && cachedDur === null) {
+            this.withDuration(item, (d) => {
+                if (!d) return;
+                const fmt = formatDuration(d);
+                durEl.textContent = fmt;
+                if (durTag) {
+                    const txt = durTag.querySelector('.media-tag-text');
+                    if (txt) txt.textContent = fmt;
+                }
+            });
+        }
+
+        el.addEventListener('mouseenter', () => {
+            if (!finePointer()) return;
+            clearTimeout(this.tooltipTimer);
+            this.tooltipTimer = setTimeout(() => this.showTooltip(el, item), 340);
+        });
+        el.addEventListener('mouseleave', () => this.scheduleHideTooltip());
+    }
+
+    iconBox(item) {
+        const box = document.createElement('div');
+        box.className = `cell-icon kind-${item.kind}`;
+        box.appendChild(svgIcon(item.kind === 'dir' ? 'folder' : item.kind, 30));
+        return box;
     }
 
     withDuration(item, cb) {
@@ -267,10 +535,7 @@ class App {
         const promise = cached instanceof Promise ? cached
             : fetch(metaUrl(item.path))
                 .then((r) => (r.ok ? r.json() : { duration: null }))
-                .then(({ duration }) => {
-                    this.durations.set(item.path, duration);
-                    return duration;
-                })
+                .then(({ duration }) => { this.durations.set(item.path, duration); return duration; })
                 .catch(() => { this.durations.set(item.path, null); return null; });
         this.durations.set(item.path, promise);
         promise.then(cb);
@@ -280,11 +545,12 @@ class App {
         const tip = $('#tooltip');
         const rows = [
             ['Name', item.name],
-            ['Type', item.dir ? 'Folder' : `${KIND_LABELS[item.kind]} (${extOf(item.name)})`],
+            ['Format', item.dir ? 'Directory' : `${KIND_LABELS[item.kind]} / ${extOf(item.name)}`],
         ];
         if (!item.dir) rows.push(['Size', formatSize(item.size) || '0 B']);
         const duration = this.durations.get(item.path);
-        if (typeof duration === 'number') rows.push(['Duration', formatDuration(duration)]);
+        if (typeof duration === 'number') rows.push(['Length', formatDuration(duration)]);
+        if (item.mtime) rows.push(['Modified', formatDate(item.mtime)]);
 
         tip.replaceChildren(...rows.map(([k, v]) => {
             const row = document.createElement('div');
@@ -295,29 +561,27 @@ class App {
             );
             return row;
         }));
-
         const r = el.getBoundingClientRect();
+        const scrollerTop = $('#gridScroller').getBoundingClientRect().top;
         tip.classList.add('show');
         const tr = tip.getBoundingClientRect();
-        let left = Math.max(8, Math.min(r.left + r.width / 2 - tr.width / 2, innerWidth - tr.width - 8));
+        const left = Math.max(10, Math.min(r.left + r.width / 2 - tr.width / 2, innerWidth - tr.width - 10));
         let top = r.top - tr.height - 8;
-        if (top < 8) top = r.bottom + 8;
+        if (top < scrollerTop + 8) top = r.bottom + 8;
         tip.style.left = `${left}px`;
         tip.style.top = `${top}px`;
+    }
 
-        // Refresh once duration arrives (video/audio hovered before fetch resolved)
-        if (!item.dir && (item.kind === 'video' || item.kind === 'audio') && typeof duration !== 'number') {
-            this.withDuration(item, () => {
-                if (tip.classList.contains('show') && el.matches(':hover, :focus')) this.showTooltip(el, item);
-            });
-        }
+    scheduleHideTooltip() {
+        clearTimeout(this.tooltipTimer);
+        this.tooltipTimer = setTimeout(() => this.hideTooltip(), 140);
     }
 
     hideTooltip() {
+        clearTimeout(this.tooltipTimer);
         $('#tooltip').classList.remove('show');
     }
 
-    // Absolute URL so it can be pasted into a media player (VLC, mpv) on another device.
     async copyLink(item) {
         const url = new URL(mediaUrl(item.path), location.href).href;
         let copied = false;
@@ -325,7 +589,6 @@ class App {
             await navigator.clipboard.writeText(url);
             copied = true;
         } catch {
-            // Clipboard API unavailable (plain http over LAN/Tailscale) or rejected — fall back
             try {
                 const ta = document.createElement('textarea');
                 ta.value = url;
@@ -336,12 +599,7 @@ class App {
                 ta.remove();
             } catch { /* fall through */ }
         }
-        this.toast(copied ? `Link copied: ${item.name}` : 'Could not copy link', copied ? 'info' : 'error');
-    }
-
-    iconFor(item) {
-        return Object.assign(document.createElement('div'),
-            { className: 'cell-icon', textContent: KIND_ICONS[item.kind] ?? '📄' });
+        this.toast(copied ? `Copied link: ${item.name}` : 'Could not copy link', copied ? 'info' : 'error');
     }
 
     toast(message, type = 'info') {
@@ -349,18 +607,35 @@ class App {
         el.textContent = message;
         el.className = `toast show ${type}`;
         clearTimeout(this.toastTimer);
-        this.toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
+        this.toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+    }
+
+    announce(message) {
+        const sr = $('#srStatus');
+        sr.textContent = '';
+        requestAnimationFrame(() => { sr.textContent = message; });
     }
 
     loadTheme() {
-        if (localStorage.getItem('theme') === 'light') document.body.classList.add('light');
+        const saved = localStorage.getItem('wgs-theme');
+        const isDark = saved ? saved === 'dark' : false; // Swiss Archive defaults to crisp paper light
+        document.body.classList.toggle('dark', isDark);
+        this.syncThemeChrome(isDark);
     }
 
     toggleTheme() {
-        const light = document.body.classList.toggle('light');
-        localStorage.setItem('theme', light ? 'light' : 'dark');
+        const isDark = document.body.classList.toggle('dark');
+        localStorage.setItem('wgs-theme', isDark ? 'dark' : 'light');
+        this.syncThemeChrome(isDark);
+    }
+
+    syncThemeChrome(isDark) {
+        const btn = $('#themeToggle');
+        btn.replaceChildren(svgIcon(isDark ? 'sun' : 'moon', 16));
+        btn.setAttribute('aria-label', isDark ? 'Switch to archival paper light theme' : 'Switch to carbon dark theme');
+        const meta = $('#themeColorMeta');
+        if (meta) meta.setAttribute('content', isDark ? '#0E0E10' : '#FAFAFA');
     }
 }
 
-const app = new App();
-document.querySelector('#emptyState .empty-action').addEventListener('click', () => app.clearFilter());
+new SwissApp();

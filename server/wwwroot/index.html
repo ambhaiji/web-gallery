@@ -2,64 +2,145 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Web Gallery</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#FAFAFA" id="themeColorMeta">
+    <meta name="description" content="Precision Swiss archival media index and streaming browser for local files.">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Archive">
+    <title>Web Gallery — Swiss Archive</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-    <div id="connBanner" class="conn-banner hidden">Connection lost — reconnecting…</div>
+    <a class="skip-link" href="#gridScroller">Skip to media index</a>
 
-    <header class="topbar">
-        <div class="brand">🖼️ Web Gallery <span id="modeBadge" class="mode-badge"></span></div>
-        <div class="pathbar">
-            <button id="upBtn" title="Up one level" aria-label="Up one level" disabled>↑</button>
-            <input id="pathInput" type="text" spellcheck="false" aria-label="Server path"
-                   placeholder="Type a server path, e.g. D:\Photos, and press Enter">
-            <button id="goBtn">Go</button>
-        </div>
-        <div class="controls">
-            <input id="searchInput" type="search" placeholder="Filter…" aria-label="Filter files">
-            <select id="sortSelect" aria-label="Sort order">
-                <option value="name-asc">Name A–Z</option>
-                <option value="name-desc">Name Z–A</option>
-                <option value="size-desc">Largest</option>
-                <option value="size-asc">Smallest</option>
-                <option value="date-desc">Newest</option>
-                <option value="date-asc">Oldest</option>
-            </select>
-            <button id="themeToggle" title="Toggle theme" aria-label="Toggle theme">🌓</button>
-        </div>
-    </header>
+    <div id="connBanner" class="conn-banner hidden" role="alert" aria-live="assertive">
+        Connection lost — reconnecting…
+    </div>
 
-    <nav class="subbar">
-        <div id="origins" class="origins"></div>
-        <div id="breadcrumbs" class="breadcrumbs"></div>
-        <div id="stats" class="stats"></div>
-    </nav>
+    <div class="app-shell" data-app-shell>
+        <header class="masthead">
+            <div class="masthead-row">
+                <div class="brand-cell">
+                    <span class="swiss-square" aria-hidden="true"></span>
+                    <h1 class="brand-title">Web Gallery</h1>
+                    <span id="modeBadge" class="mode-badge" hidden></span>
+                </div>
 
-    <main id="gridScroller" class="grid-scroller">
-        <div id="emptyState" class="empty-state hidden">
-            <div class="empty-icon">📂</div>
-            <div class="empty-title"></div>
-            <button class="empty-action hidden">Clear filter</button>
-        </div>
-        <div id="skeleton" class="skeleton hidden" aria-hidden="true">
-            <div></div><div></div><div></div><div></div>
-            <div></div><div></div><div></div><div></div>
-        </div>
-    </main>
+                <form id="pathForm" class="path-command" novalidate>
+                    <button id="upBtn" class="cmd-btn" type="button" title="Parent directory (Alt+Up)" aria-label="Up one folder" disabled></button>
+                    <label class="sr-only" for="pathInput">Server directory path</label>
+                    <input id="pathInput" type="text" spellcheck="false" autocomplete="off"
+                           placeholder="Type server path (e.g. D:\Photos) and press Enter">
+                    <button id="goBtn" class="cmd-submit" type="submit">Open</button>
+                </form>
 
-    <div id="lightbox" class="lightbox">
-        <button class="lb-copy" title="Copy media link" aria-label="Copy media link">🔗</button>
-        <button class="lb-close" title="Close (Esc)" aria-label="Close">✕</button>
-        <button class="lb-prev" title="Previous (←)" aria-label="Previous">‹</button>
-        <div class="lb-stage"></div>
-        <button class="lb-next" title="Next (→)" aria-label="Next">›</button>
-        <div class="lb-caption"></div>
+                <div class="utility-cell">
+                    <button id="toggleToolsBtn" class="cmd-btn mobile-only" type="button" aria-label="Toggle path and filter controls" aria-expanded="false"></button>
+                    <div class="search-box">
+                        <span class="search-icon" id="searchIconSlot" aria-hidden="true"></span>
+                        <input id="searchInput" type="search" placeholder="Filter… (/)" aria-label="Filter items in current folder">
+                    </div>
+                    <button id="installBtn" class="cmd-btn" type="button" title="Install app" aria-label="Install Web Gallery app" hidden></button>
+                    <button id="themeToggle" class="cmd-btn" type="button" title="Toggle light or dark theme" aria-label="Toggle color theme"></button>
+                </div>
+            </div>
+
+            <div class="index-bar" id="indexBar">
+                <div class="index-left">
+                    <div id="origins" class="origins" role="navigation" aria-label="Drives and roots"></div>
+                    <span class="rule-v" aria-hidden="true"></span>
+                    <nav class="breadcrumbs-wrap" aria-label="Current folder path">
+                        <ol id="breadcrumbs" class="breadcrumbs"></ol>
+                    </nav>
+                </div>
+                <div id="stats" class="stats" aria-live="polite"></div>
+            </div>
+
+            <div class="toolbar-row">
+                <div id="typeTabs" class="type-tabs" role="group" aria-label="Filter by media type"></div>
+
+                <div class="toolbar-right">
+                    <label class="sr-only" for="sortSelect">Sort order</label>
+                    <select id="sortSelect" aria-label="Sort order">
+                        <option value="name-asc">Name A–Z</option>
+                        <option value="name-desc">Name Z–A</option>
+                        <option value="size-desc">Size ↓</option>
+                        <option value="size-asc">Size ↑</option>
+                        <option value="date-desc">Date ↓</option>
+                        <option value="date-asc">Date ↑</option>
+                    </select>
+
+                    <div class="btn-group" role="group" aria-label="Layout mode">
+                        <button class="grp-btn" type="button" data-view="grid" aria-pressed="true" title="Grid view (V)">Grid</button>
+                        <button class="grp-btn" type="button" data-view="list" aria-pressed="false" title="Index list view (V)">Index</button>
+                    </div>
+
+                    <div class="btn-group density-group" role="group" aria-label="Grid density">
+                        <button class="grp-btn" type="button" data-density="compact" aria-pressed="false" title="Compact density">S</button>
+                        <button class="grp-btn" type="button" data-density="comfortable" aria-pressed="true" title="Standard density">M</button>
+                        <button class="grp-btn" type="button" data-density="large" aria-pressed="false" title="Large density">L</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main id="gridScroller" class="grid-scroller" tabindex="-1" aria-label="Media index">
+            <div id="emptyState" class="empty-state hidden">
+                <div class="empty-mark" id="emptyIconSlot" aria-hidden="true"></div>
+                <h2 class="empty-title"></h2>
+                <p class="empty-desc"></p>
+                <button class="cmd-submit empty-action hidden" type="button">Reset filters</button>
+            </div>
+            <div id="skeleton" class="skeleton hidden" aria-hidden="true">
+                <div></div><div></div><div></div><div></div>
+                <div></div><div></div><div></div><div></div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Accessible Split-Inspection Lightbox Dialog -->
+    <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+        <div class="lb-header">
+            <div class="lb-title-group">
+                <span class="lb-counter" aria-live="polite"></span>
+                <h2 id="lbTitle" class="lb-title"></h2>
+            </div>
+            <div class="lb-actions">
+                <button class="lb-btn lb-zoom-reset" type="button" title="Reset zoom (0)" aria-label="Reset zoom" hidden>100%</button>
+                <button class="lb-btn lb-info-btn" type="button" title="Toggle inspector (I)" aria-label="Toggle file inspector" aria-expanded="false"></button>
+                <a class="lb-btn lb-download" title="Download file" aria-label="Download file"></a>
+                <button class="lb-btn lb-share" type="button" title="Share link" aria-label="Share link"></button>
+                <button class="lb-btn lb-copy" type="button" title="Copy media link" aria-label="Copy media link"></button>
+                <button class="lb-btn lb-close" type="button" title="Close (Esc)" aria-label="Close viewer"></button>
+            </div>
+        </div>
+
+        <div class="lb-body">
+            <button class="lb-nav lb-prev" type="button" title="Previous (Left Arrow or [)" aria-label="Previous item"></button>
+            <div class="lb-stage"></div>
+            <button class="lb-nav lb-next" type="button" title="Next (Right Arrow or ])" aria-label="Next item"></button>
+            <aside class="lb-info" aria-label="Technical specifications" hidden>
+                <h3 class="lb-info-heading">Specifications</h3>
+                <dl class="lb-info-list"></dl>
+            </aside>
+        </div>
+
+        <div class="lb-footer">
+            <div class="lb-meta"></div>
+            <div class="lb-hint" aria-hidden="true">← / → or [ / ] Navigate · I Inspector · + / − Zoom · Esc Close</div>
+        </div>
     </div>
 
     <div id="tooltip" class="tooltip" role="tooltip"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
 
     <script type="module" src="js/app.js"></script>
 </body>
