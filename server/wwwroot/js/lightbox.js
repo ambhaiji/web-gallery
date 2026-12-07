@@ -6,11 +6,12 @@
 import { mediaUrl, formatSize, formatDuration, formatDate, extOf, svgIcon } from './util.js';
 
 export class Lightbox {
-    constructor(root, { onCopy, onClose, onStep, getDuration, announce } = {}) {
+    constructor(root, { onCopy, onClose, onStep, onOpenFolder, getDuration, announce } = {}) {
         this.root = root;
         this.onCopy = onCopy;
         this.onClose = onClose;
         this.onStep = onStep;
+        this.onOpenFolder = onOpenFolder;
         this.getDuration = getDuration;
         this.announce = announce;
 
@@ -276,9 +277,10 @@ export class Lightbox {
         ];
         if (duration) rows.push(['Duration', formatDuration(duration)]);
         if (item.mtime) rows.push(['Modified', formatDate(item.mtime)]);
+        if (item.relDir) rows.push(['Subfolder', item.relDir]);
         rows.push(['Server path', item.path]);
 
-        this.infoList.replaceChildren(...rows.map(([k, v]) => {
+        const nodes = rows.map(([k, v]) => {
             const dt = document.createElement('dt');
             dt.textContent = k;
             const dd = document.createElement('dd');
@@ -287,7 +289,27 @@ export class Lightbox {
             wrap.className = 'lb-info-row';
             wrap.append(dt, dd);
             return wrap;
-        }));
+        });
+
+        if (item.relDir && this.onOpenFolder) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'lb-open-folder';
+            btn.append(svgIcon('folder', 15), Object.assign(document.createElement('span'), {
+                textContent: 'Open containing folder',
+            }));
+            btn.addEventListener('click', () => {
+                const idx = Math.max(item.path.lastIndexOf('\\'), item.path.lastIndexOf('/'));
+                const folder = idx > 0 ? item.path.slice(0, idx) : '';
+                if (folder) {
+                    this.close({ suppressHistoryBack: true });
+                    this.onOpenFolder(folder);
+                }
+            });
+            nodes.push(btn);
+        }
+
+        this.infoList.replaceChildren(...nodes);
     }
 
     toggleInfo(force) {
@@ -623,7 +645,7 @@ export class Lightbox {
         this.stage.replaceChildren();
     }
 
-    close({ fromHistory = false } = {}) {
+    close({ fromHistory = false, suppressHistoryBack = false } = {}) {
         if (!this.isOpen()) return;
         this.renderToken++;
         this.teardown();
@@ -635,8 +657,8 @@ export class Lightbox {
         const lastItem = this.items[this.index];
         const opener = this.opener;
         this.opener = null;
-        this.onClose?.({ fromHistory, item: lastItem });
-        if (opener && opener.isConnected && typeof opener.focus === 'function') {
+        this.onClose?.({ fromHistory, suppressHistoryBack, item: lastItem });
+        if (!suppressHistoryBack && opener && opener.isConnected && typeof opener.focus === 'function') {
             opener.focus({ preventScroll: true });
         }
     }

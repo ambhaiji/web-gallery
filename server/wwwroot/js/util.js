@@ -86,6 +86,7 @@ const ICONS = {
     zoomIn: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M11 8v6M8 11h6"/>',
     zoomOut: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/>',
     filter: '<path d="M3 5h18l-7 8v5l-4 2v-7L3 5z"/>',
+    flatten: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/>',
     check: '<path d="M20 6L9 17l-5-5"/>',
 };
 

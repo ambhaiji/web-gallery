@@ -6,7 +6,8 @@ namespace WebGallery.Services;
 
 /// <summary>
 /// Control plane: JSON request/response over a WebSocket, correlated by client `id`.
-/// Ops: "drives" (top-level origins), "list" (directory listing).
+/// Ops: "drives" (top-level origins), "list" (directory listing, optionally recursive via `flat: true`).
+/// Long-running `list` scans run asynchronously and auto-cancel if superseded by a newer `list` request.
 /// </summary>
 public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsHandler> log)
 {
@@ -16,60 +17,144 @@ public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsH
     {
         var buffer = new byte[64 * 1024];
         var message = new MemoryStream();
+        using var sendGate = new SemaphoreSlim(1, 1);
+        CancellationTokenSource? activeListCts = null;
 
-        while (socket.State == WebSocketState.Open && !ct.IsCancellationRequested)
+        async Task SendAsync(byte[] payload)
         {
-            message.SetLength(0);
-            WebSocketReceiveResult result;
-            do
+            if (socket.State != WebSocketState.Open || ct.IsCancellationRequested) return;
+            await sendGate.WaitAsync(ct);
+            try
             {
-                result = await socket.ReceiveAsync(buffer, ct);
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
-                    return;
-                }
-                message.Write(buffer, 0, result.Count);
-            } while (!result.EndOfMessage);
+                if (socket.State == WebSocketState.Open)
+                    await socket.SendAsync(payload, WebSocketMessageType.Text, endOfMessage: true, ct);
+            }
+            catch (WebSocketException) { }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                sendGate.Release();
+            }
+        }
 
-            var response = Handle(message.ToArray());
-            await socket.SendAsync(response, WebSocketMessageType.Text, endOfMessage: true, ct);
+        try
+        {
+            while (socket.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            {
+                message.SetLength(0);
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(buffer, ct);
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        activeListCts?.Cancel();
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+                        return;
+                    }
+                    message.Write(buffer, 0, result.Count);
+                } while (!result.EndOfMessage);
+
+                var raw = message.ToArray();
+                Dispatch(raw, ct, ref activeListCts, SendAsync);
+            }
+        }
+        finally
+        {
+            activeListCts?.Cancel();
         }
     }
 
-    private byte[] Handle(byte[] raw)
+    private void Dispatch(
+        byte[] raw,
+        CancellationToken connCt,
+        ref CancellationTokenSource? activeListCts,
+        Func<byte[], Task> sendAsync)
     {
         string id = "";
+        string? op = null;
+        string? requestedPath = null;
+        bool flat = false;
+
         try
         {
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             id = root.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
-            var op = root.TryGetProperty("op", out var opEl) ? opEl.GetString() : null;
-
-            switch (op)
-            {
-                case "drives":
-                    if (!guard.Configured) return Error(id, PathGuard.SetupHint);
-                    return Ok(id, new { entries = fs.GetOrigins(), fullAccess = guard.FullAccess });
-
-                case "list":
-                {
-                    var requested = root.TryGetProperty("path", out var pEl) ? pEl.GetString() : null;
-                    var full = guard.Resolve(requested, out var reason);
-                    if (full is null) return Error(id, reason);
-
-                    var (parent, entries) = fs.List(full);
-                    return Ok(id, new { path = full, parent, entries });
-                }
-
-                default:
-                    return Error(id, $"Unknown op: {op}");
-            }
+            op = root.TryGetProperty("op", out var opEl) ? opEl.GetString() : null;
+            requestedPath = root.TryGetProperty("path", out var pEl) ? pEl.GetString() : null;
+            flat = root.TryGetProperty("flat", out var fEl) && fEl.ValueKind == JsonValueKind.True;
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "WS request failed");
+            log.LogWarning(ex, "Invalid WS JSON");
+            _ = sendAsync(Error(id, "Malformed JSON request."));
+            return;
+        }
+
+        switch (op)
+        {
+            case "drives":
+                _ = sendAsync(guard.Configured
+                    ? Ok(id, new { entries = fs.GetOrigins(), fullAccess = guard.FullAccess })
+                    : Error(id, PathGuard.SetupHint));
+                return;
+
+            case "list":
+            {
+                // Cancel any previous in-flight listing/flatten scan so UI stays snappy
+                try { activeListCts?.Cancel(); } catch (ObjectDisposedException) { }
+                var scanCts = CancellationTokenSource.CreateLinkedTokenSource(connCt);
+                var scanToken = scanCts.Token;
+                activeListCts = scanCts;
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var response = HandleList(id, requestedPath, flat, scanToken);
+                        await sendAsync(response);
+                    }
+                    finally
+                    {
+                        scanCts.Dispose();
+                    }
+                }, CancellationToken.None);
+                return;
+            }
+
+            default:
+                _ = sendAsync(Error(id, $"Unknown op: {op}"));
+                return;
+        }
+    }
+
+    private byte[] HandleList(string id, string? requested, bool flat, CancellationToken ct)
+    {
+        try
+        {
+            var full = guard.Resolve(requested, out var reason);
+            if (full is null) return Error(id, reason);
+
+            if (flat)
+            {
+                var (parent, entries, truncated, scannedDirs) = fs.ListFlat(full, ct);
+                return Ok(id, new { path = full, parent, entries, flat = true, truncated, scannedDirs });
+            }
+            else
+            {
+                var (parent, entries) = fs.List(full);
+                return Ok(id, new { path = full, parent, entries, flat = false, truncated = false, scannedDirs = 1 });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                new { id, ok = false, cancelled = true, error = "Cancelled" }, Json));
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "WS list request failed");
             return Error(id, ex is DirectoryNotFoundException or UnauthorizedAccessException
                 ? ex.Message
                 : "Internal error handling request.");

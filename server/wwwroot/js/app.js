@@ -24,6 +24,10 @@ class SwissApp {
         this.entries = [];
         this.path = '';
         this.parent = '';
+        this.flat = new URLSearchParams(location.search).get('flat') === '1';
+        this.scannedDirs = 1;
+        this.truncated = false;
+        this.navToken = 0;
         this.query = '';
         this.kindFilter = 'all';
         this.sort = localStorage.getItem('wgs-sort') || 'name-asc';
@@ -42,9 +46,18 @@ class SwissApp {
             onCopy: (item) => this.copyLink(item),
             getDuration: (item, cb) => this.withDuration(item, cb),
             announce: (msg) => this.announce(msg),
-            onClose: ({ fromHistory, item }) => {
-                if (!fromHistory && history.state?.lb) history.back();
-                if (item) {
+            onOpenFolder: (folder) => {
+                this.flat = false;
+                this.kindFilter = 'all';
+                this.query = '';
+                $('#searchInput').value = '';
+                this.syncDisplayControls();
+                // Replace the lightbox history entry with the target folder so Back returns cleanly to the flattened view
+                this.navigate(folder, { pushHistory: false });
+            },
+            onClose: ({ fromHistory, suppressHistoryBack, item }) => {
+                if (!fromHistory && !suppressHistoryBack && history.state?.lb) history.back();
+                if (!suppressHistoryBack && item) {
                     const idx = this.visible.indexOf(item);
                     if (idx >= 0) this.grid.focusIndex(idx);
                 }
@@ -72,6 +85,7 @@ class SwissApp {
         $('#editPathBtn').appendChild(svgIcon('path', 15));
         $('#cancelPathBtn').appendChild(svgIcon('close', 15));
         $('#searchIconSlot').appendChild(svgIcon('search', 15));
+        $('#flattenIconSlot').appendChild(svgIcon('flatten', 15));
         $('#installBtn').appendChild(svgIcon('install', 16));
         $('#emptyIconSlot').appendChild(svgIcon('folder', 36));
 
@@ -102,6 +116,7 @@ class SwissApp {
         });
 
         $('#upBtn').addEventListener('click', () => { if (this.parent) this.navigate(this.parent); });
+        $('#flattenBtn').addEventListener('click', () => this.toggleFlatten());
 
         $('#searchInput').addEventListener('input', debounce((e) => {
             this.query = e.target.value.trim().toLowerCase();
@@ -163,6 +178,9 @@ class SwissApp {
             } else if (e.key === 'v' || e.key === 'V') {
                 e.preventDefault();
                 this.setView(this.view === 'grid' ? 'list' : 'grid');
+            } else if (e.key === 'f' || e.key === 'F') {
+                e.preventDefault();
+                this.toggleFlatten();
             } else if (e.altKey && e.key === 'ArrowUp' && this.parent) {
                 e.preventDefault();
                 this.navigate(this.parent);
@@ -174,8 +192,12 @@ class SwissApp {
                 this.lightbox.close({ fromHistory: true });
                 return;
             }
-            const targetPath = e.state?.path || new URLSearchParams(location.search).get('path');
-            if (targetPath && targetPath !== this.path) {
+            const params = new URLSearchParams(location.search);
+            const targetPath = e.state?.path || params.get('path');
+            const targetFlat = e.state?.flat ?? (params.get('flat') === '1');
+            if (targetPath && (targetPath !== this.path || targetFlat !== this.flat)) {
+                this.flat = Boolean(targetFlat);
+                this.syncDisplayControls();
                 this.navigate(targetPath, { pushHistory: false });
             }
         });
@@ -239,6 +261,12 @@ class SwissApp {
         this.grid.setOptions({ density });
     }
 
+    toggleFlatten() {
+        this.flat = !this.flat;
+        this.syncDisplayControls();
+        if (this.path) this.navigate(this.path, { pushHistory: true });
+    }
+
     syncDisplayControls() {
         for (const btn of document.querySelectorAll('[data-view]')) {
             btn.setAttribute('aria-pressed', String(btn.dataset.view === this.view));
@@ -246,6 +274,11 @@ class SwissApp {
         for (const btn of document.querySelectorAll('[data-density]')) {
             btn.setAttribute('aria-pressed', String(btn.dataset.density === this.density));
             btn.disabled = this.view === 'list';
+        }
+        const fb = $('#flattenBtn');
+        if (fb) {
+            fb.setAttribute('aria-pressed', String(this.flat));
+            fb.classList.toggle('active', this.flat);
         }
     }
 
@@ -292,31 +325,47 @@ class SwissApp {
 
     async navigate(path, { pushHistory = true } = {}) {
         if (!path || !path.trim()) return;
-        const loadingTimer = setTimeout(() => $('#skeleton').classList.remove('hidden'), 120);
+        const token = ++this.navToken;
+        const wantFlat = this.flat;
+        const loadingTimer = setTimeout(() => {
+            if (token === this.navToken) $('#skeleton').classList.remove('hidden');
+        }, 120);
         try {
-            const res = await this.ws.request('list', { path: path.trim() });
-            const changed = res.path !== this.path;
+            const res = await this.ws.request('list', { path: path.trim(), flat: wantFlat });
+            if (token !== this.navToken) return;
+            const changed = res.path !== this.path || Boolean(res.flat) !== wantFlat;
             this.path = res.path;
             this.parent = res.parent;
             this.entries = res.entries;
-            if (changed) this.kindFilter = 'all';
+            this.flat = Boolean(res.flat);
+            this.scannedDirs = res.scannedDirs || 1;
+            this.truncated = Boolean(res.truncated);
+            if (changed || (this.flat && this.kindFilter === 'dir')) this.kindFilter = 'all';
 
             $('#pathInput').value = res.path;
             $('#upBtn').disabled = !res.parent;
+            this.syncDisplayControls();
             this.renderBreadcrumbs(res.path);
             this.markActiveOrigin();
             this.refresh();
 
-            const nextUrl = `?path=${encodeURIComponent(res.path)}`;
-            if (pushHistory) history.pushState({ path: res.path }, '', nextUrl);
-            else history.replaceState({ path: res.path }, '', nextUrl);
+            const nextUrl = `?path=${encodeURIComponent(res.path)}${this.flat ? '&flat=1' : ''}`;
+            if (pushHistory) history.pushState({ path: res.path, flat: this.flat }, '', nextUrl);
+            else history.replaceState({ path: res.path, flat: this.flat }, '', nextUrl);
 
-            this.announce(`Opened ${res.path}, ${plural(res.entries.length, 'entry')}`);
+            if (this.truncated) {
+                this.toast(`Showing first ${res.entries.length.toLocaleString()} media files (flatten limit reached)`, 'info');
+            }
+
+            this.announce(this.flat
+                ? `Flattened ${res.path}, ${plural(res.entries.length, 'media file')} across ${plural(this.scannedDirs, 'folder')}`
+                : `Opened ${res.path}, ${plural(res.entries.length, 'entry')}`);
         } catch (err) {
+            if (token !== this.navToken || err.cancelled) return;
             this.toast(err.message, 'error');
         } finally {
             clearTimeout(loadingTimer);
-            $('#skeleton').classList.add('hidden');
+            if (token === this.navToken) $('#skeleton').classList.add('hidden');
         }
     }
 
@@ -353,7 +402,11 @@ class SwissApp {
     get visible() {
         let list = this.entries;
         if (this.kindFilter !== 'all') list = list.filter((e) => e.kind === this.kindFilter);
-        if (this.query) list = list.filter((e) => e.name.toLowerCase().includes(this.query));
+        if (this.query) {
+            list = list.filter((e) =>
+                e.name.toLowerCase().includes(this.query) ||
+                (e.relDir && e.relDir.toLowerCase().includes(this.query)));
+        }
         return sortEntries(list, this.sort);
     }
 
@@ -398,10 +451,15 @@ class SwissApp {
         const files = items.length - dirs;
         const size = items.reduce((sum, e) => sum + (e.dir ? 0 : e.size), 0);
         const parts = [];
-        if (dirs) parts.push(plural(dirs, 'dir'));
-        if (files) parts.push(plural(files, 'file'));
+        if (this.flat) {
+            parts.push(`${plural(files, 'file')} across ${plural(this.scannedDirs, 'folder')}`);
+        } else {
+            if (dirs) parts.push(plural(dirs, 'dir'));
+            if (files) parts.push(plural(files, 'file'));
+        }
         if (size) parts.push(formatSize(size));
-        this.grid.endNote.textContent = parts.length ? `${parts.join('  /  ')} — end of folder` : 'End of folder';
+        const suffix = this.flat ? (this.truncated ? ' — flattened (capped)' : ' — flattened') : ' — end of folder';
+        this.grid.endNote.textContent = parts.length ? `${parts.join('  /  ')}${suffix}` : 'End of folder';
     }
 
     renderEmptyState(items) {
@@ -499,11 +557,26 @@ class SwissApp {
         spec.append(kindTag, sizeEl, durEl);
 
         if (view === 'list') {
-            const dateEl = Object.assign(document.createElement('span'), {
-                className: 'spec-date',
-                textContent: formatDate(item.mtime),
-            });
-            info.append(name, spec, dateEl);
+            if (item.relDir) {
+                const nameWrap = document.createElement('span');
+                nameWrap.className = 'cell-name-stack';
+                const rel = Object.assign(document.createElement('span'), {
+                    className: 'cell-rel',
+                    textContent: item.relDir,
+                });
+                nameWrap.append(name, rel);
+                const dateEl = Object.assign(document.createElement('span'), {
+                    className: 'spec-date',
+                    textContent: formatDate(item.mtime),
+                });
+                info.append(nameWrap, spec, dateEl);
+            } else {
+                const dateEl = Object.assign(document.createElement('span'), {
+                    className: 'spec-date',
+                    textContent: formatDate(item.mtime),
+                });
+                info.append(name, spec, dateEl);
+            }
         } else {
             info.append(name, spec);
         }
@@ -518,7 +591,7 @@ class SwissApp {
                 const files = this.visible.filter((e) => !e.dir);
                 const idx = files.indexOf(item);
                 if (idx >= 0) {
-                    history.pushState({ path: this.path, lb: true }, '');
+                    history.pushState({ path: this.path, flat: this.flat, lb: true }, '');
                     this.lightbox.open(files, idx, openBtn);
                 }
             }
@@ -584,6 +657,7 @@ class SwissApp {
             ['Name', item.name],
             ['Format', item.dir ? 'Directory' : `${KIND_LABELS[item.kind]} / ${extOf(item.name)}`],
         ];
+        if (item.relDir) rows.push(['Folder', item.relDir]);
         if (!item.dir) rows.push(['Size', formatSize(item.size) || '0 B']);
         const duration = this.durations.get(item.path);
         if (typeof duration === 'number') rows.push(['Length', formatDuration(duration)]);

@@ -1,9 +1,21 @@
+using System.Security;
+using System.Text.Json.Serialization;
+
 namespace WebGallery.Services;
 
-public sealed record FsEntry(string Name, string Path, bool Dir, long Size, string Mtime, string Kind);
+public sealed record FsEntry(
+    string Name,
+    string Path,
+    bool Dir,
+    long Size,
+    string Mtime,
+    string Kind,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RelDir = null);
 
 public sealed class FileSystemService(PathGuard guard)
 {
+    public const int DefaultMaxFlatEntries = 100_000;
+
     /// <summary>Top-level locations: real drives in full-access mode, configured roots otherwise.</summary>
     public List<FsEntry> GetOrigins()
     {
@@ -27,7 +39,7 @@ public sealed class FileSystemService(PathGuard guard)
             .ToList();
     }
 
-    /// <summary>Lists directories plus whitelisted media files. Throws for I/O errors; caller maps to a WS error.</summary>
+    /// <summary>Lists immediate directories plus whitelisted media files.</summary>
     public (string Parent, List<FsEntry> Entries) List(string fullPath)
     {
         var dir = new DirectoryInfo(fullPath);
@@ -51,16 +63,111 @@ public sealed class FileSystemService(PathGuard guard)
             }
             catch (IOException) { /* skip unreadable entries (locks, reparse points) */ }
             catch (UnauthorizedAccessException) { }
+            catch (SecurityException) { }
         }
 
-        var parentInfo = dir.Parent;
-        string parent = "";
-        if (parentInfo is not null)
+        return (ResolveAllowedParent(dir), entries);
+    }
+
+    /// <summary>
+    /// Recursively flattens a folder tree (iterative BFS, no stack overflow), returning all whitelisted
+    /// media files from all accessible subfolders. Skips hidden/system/reparse-point child directories
+    /// to prevent NTFS junction cycles and symlink root escapes. Cancellable and capped safely.
+    /// </summary>
+    public (string Parent, List<FsEntry> Entries, bool Truncated, int ScannedDirs) ListFlat(
+        string fullPath,
+        CancellationToken ct,
+        int maxEntries = DefaultMaxFlatEntries)
+    {
+        var rootDir = new DirectoryInfo(fullPath);
+        if (!rootDir.Exists) throw new DirectoryNotFoundException($"Directory not found: {fullPath}");
+
+        var rootFull = Path.TrimEndingDirectorySeparator(rootDir.FullName);
+        var entries = new List<FsEntry>();
+        var queue = new Queue<DirectoryInfo>();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        visited.Add(rootFull);
+        queue.Enqueue(rootDir);
+
+        var truncated = false;
+        var scannedDirs = 0;
+
+        while (queue.Count > 0)
         {
-            // Only advertise a parent the guard would actually allow.
-            parent = guard.Resolve(parentInfo.FullName, out _) is not null ? parentInfo.FullName : "";
+            ct.ThrowIfCancellationRequested();
+            var current = queue.Dequeue();
+            scannedDirs++;
+
+            var rel = Path.GetRelativePath(rootDir.FullName, current.FullName);
+            string? relDir = rel == "." ? null : rel;
+
+            IEnumerable<FileSystemInfo> children;
+            try
+            {
+                children = current.EnumerateFileSystemInfos();
+            }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            catch (SecurityException) { continue; }
+
+            using var enumerator = children.GetEnumerator();
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                FileSystemInfo info;
+                try
+                {
+                    if (!enumerator.MoveNext()) break;
+                    info = enumerator.Current;
+                }
+                catch (IOException) { break; }
+                catch (UnauthorizedAccessException) { break; }
+                catch (SecurityException) { break; }
+
+                try
+                {
+                    var attrs = info.Attributes;
+                    if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+
+                    if (info is DirectoryInfo subDir)
+                    {
+                        // Never traverse junctions/symlinks during recursive flatten (prevents cycles & root escapes)
+                        if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                        var subKey = Path.TrimEndingDirectorySeparator(subDir.FullName);
+                        if (visited.Add(subKey)) queue.Enqueue(subDir);
+                    }
+                    else if (info is FileInfo f && MediaTypes.TryGet(f.Name, out var kind, out _))
+                    {
+                        entries.Add(new FsEntry(
+                            f.Name,
+                            f.FullName,
+                            Dir: false,
+                            f.Length,
+                            f.LastWriteTimeUtc.ToString("o"),
+                            kind,
+                            relDir));
+
+                        if (entries.Count >= maxEntries)
+                        {
+                            truncated = true;
+                            return (ResolveAllowedParent(rootDir), entries, truncated, scannedDirs);
+                        }
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (SecurityException) { }
+            }
         }
 
-        return (parent, entries);
+        return (ResolveAllowedParent(rootDir), entries, truncated, scannedDirs);
+    }
+
+    private string ResolveAllowedParent(DirectoryInfo dir)
+    {
+        var parentInfo = dir.Parent;
+        if (parentInfo is null) return "";
+        return guard.Resolve(parentInfo.FullName, out _) is not null ? parentInfo.FullName : "";
     }
 }

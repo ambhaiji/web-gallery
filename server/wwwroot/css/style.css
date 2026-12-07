@@ -442,6 +442,34 @@ html, body {
     flex-shrink: 0;
 }
 
+.cmd-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    background: var(--bg);
+    color: var(--ink-dim);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: border-color 110ms ease, background 110ms ease, color 110ms ease;
+}
+.cmd-toggle:hover { color: var(--ink); border-color: var(--ink); }
+.cmd-toggle.active,
+.cmd-toggle[aria-pressed="true"] {
+    background: var(--signal);
+    border-color: var(--signal);
+    color: var(--signal-fg);
+    font-weight: 600;
+}
+
 select {
     min-height: 34px;
     padding: 4px 8px;
@@ -591,6 +619,20 @@ select:focus { border-color: var(--signal); outline: none; }
 .cell-name {
     font-size: 12.5px;
     font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cell-name-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+}
+.cell-rel {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-dim);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -904,6 +946,26 @@ select:focus { border-color: var(--signal); outline: none; }
 .lb-info-row dt { font-size: 11px; color: #a1a1aa; }
 .lb-info-row dd { margin: 0; font-family: var(--font-mono); font-size: 12px; color: #f4f4f5; overflow-wrap: anywhere; }
 
+.lb-open-folder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 38px;
+    margin-top: 4px;
+    padding: 0 12px;
+    border: 1px solid #3a3a42;
+    border-radius: 2px;
+    background: #1a1a1f;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.lb-open-folder:hover, .lb-open-folder:focus-visible { border-color: #f25c4e; background: #26262e; }
+
 .lb-footer {
     display: flex;
     align-items: center;
@@ -1034,8 +1096,9 @@ select:focus { border-color: var(--signal); outline: none; }
         min-width: 96px;
     }
 
-    .cmd-btn, .search-box input, select, .grp-btn { min-height: 40px; }
+    .cmd-btn, .cmd-toggle, .search-box input, select, .grp-btn { min-height: 40px; }
     .cmd-btn { width: 40px; height: 40px; }
+    .cmd-toggle { padding: 0 10px; }
     .grp-btn { padding: 0 9px; }
     .density-group .grp-btn { padding: 0 10px; }
 
@@ -1057,11 +1120,17 @@ select:focus { border-color: var(--signal); outline: none; }
     .lb-hint { display: none; }
 }
 
+@media (max-width: 520px) {
+    .flatten-label { display: none; }
+    .cmd-toggle { width: 40px; padding: 0; }
+}
+
 @media (max-width: 420px) {
     .brand-title { font-size: 13.5px; }
     .search-box { width: 112px; }
-    .grp-btn { padding: 0 8px; font-size: 11.5px; }
-    .density-group .grp-btn { padding: 0 9px; }
+    .toolbar-right select { min-width: 82px; font-size: 11.5px; }
+    .grp-btn { padding: 0 7px; font-size: 11.5px; }
+    .density-group .grp-btn { padding: 0 8px; }
     .lb-nav { display: none; }
     .lb-btn { min-width: 38px; height: 38px; padding: 0 7px; }
 }

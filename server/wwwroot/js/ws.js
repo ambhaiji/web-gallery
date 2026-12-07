@@ -25,7 +25,13 @@ export class WsClient {
             const entry = this.pending.get(msg.id);
             if (!entry) return;
             this.pending.delete(msg.id);
-            msg.ok ? entry.resolve(msg) : entry.reject(new Error(msg.error || 'Request failed'));
+            if (msg.ok) {
+                entry.resolve(msg);
+            } else {
+                const err = new Error(msg.error || 'Request failed');
+                if (msg.cancelled) err.cancelled = true;
+                entry.reject(err);
+            }
         };
 
         socket.onclose = () => {
