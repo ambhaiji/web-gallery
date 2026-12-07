@@ -19,6 +19,15 @@ var bindAll = bindHost is "0.0.0.0" or "*" or "+" or "::";
 var httpsPort = int.TryParse(Environment.GetEnvironmentVariable("WEBGALLERY_HTTPS_PORT"), out var hp) ? hp : 5211;
 var httpPort = int.TryParse(Environment.GetEnvironmentVariable("WEBGALLERY_HTTP_PORT"), out var p) ? p : 5210;
 
+var mdnsFlag = Environment.GetEnvironmentVariable("WEBGALLERY_MDNS");
+var mdnsEnabled = mdnsFlag is not null
+    ? (mdnsFlag.Equals("1") || mdnsFlag.Equals("true", StringComparison.OrdinalIgnoreCase))
+    : bindAll;
+var mdnsHost = (Environment.GetEnvironmentVariable("WEBGALLERY_MDNS_HOST") ?? "webgallery.local")
+    .Trim().TrimEnd('.').ToLowerInvariant();
+if (string.IsNullOrWhiteSpace(mdnsHost)) mdnsHost = "webgallery.local";
+if (!mdnsHost.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) mdnsHost += ".local";
+
 LocalTlsService.TlsMaterial? tls = null;
 
 if (httpsEnabled)
@@ -63,6 +72,8 @@ builder.Services.AddSingleton<FileSystemService>();
 builder.Services.AddSingleton<ThumbnailService>();
 builder.Services.AddSingleton<MediaMetaService>();
 builder.Services.AddSingleton<WsHandler>();
+if (mdnsEnabled)
+    builder.Services.AddHostedService<MdnsService>();
 
 var app = builder.Build();
 
@@ -85,13 +96,15 @@ if (tls is not null)
         .ToArray();
 
     app.Logger.LogInformation("HTTPS-only transport enabled (TLS 1.2/1.3) on port {HttpsPort}", httpsPort);
-    app.Logger.LogInformation("Open gallery: https://localhost:{HttpsPort}{Lan}",
+    app.Logger.LogInformation("Open gallery: https://localhost:{HttpsPort}{Mdns}{Lan}",
         httpsPort,
+        mdnsEnabled ? $"  |  mDNS: https://{mdnsHost}:{httpsPort}" : "",
         bindAll && lanIps.Length > 0 ? $"  |  LAN: https://{lanIps[0]}:{httpsPort}" : "");
     if (httpPort > 0 && tls.PublicCaPemPath is not null)
     {
-        app.Logger.LogInformation("Device CA setup page: http://localhost:{HttpPort}/setup-https{Lan}",
+        app.Logger.LogInformation("Device CA setup page: http://localhost:{HttpPort}/setup-https{Mdns}{Lan}",
             httpPort,
+            mdnsEnabled ? $"  |  mDNS: http://{mdnsHost}:{httpPort}/setup-https" : "",
             bindAll && lanIps.Length > 0 ? $"  |  LAN: http://{lanIps[0]}:{httpPort}/setup-https" : "");
         app.Logger.LogInformation("Local Root CA file: {CaPath} (SHA-256: {Fp})",
             tls.PublicCaPemPath, tls.CaFingerprintSha256 ?? "custom");
@@ -161,7 +174,7 @@ app.MapGet("/setup-https", (HttpContext ctx) =>
     if (tls is null)
         return Results.NotFound("HTTPS mode is disabled.");
 
-    var host = ctx.Request.Host.Host;
+    var host = mdnsEnabled ? mdnsHost : ctx.Request.Host.Host;
     var httpsUrl = $"https://{host}:{httpsPort}/";
     var fp = tls.CaFingerprintSha256 ?? "Custom certificate";
     var sans = string.Join(", ", tls.SanEntries.Select(s => s.Replace("DNS:", "").Replace("IP:", "")));

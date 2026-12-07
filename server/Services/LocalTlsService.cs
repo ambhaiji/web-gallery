@@ -162,7 +162,8 @@ public sealed class LocalTlsService
         }
 
         using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var primaryCn = desiredHosts.FirstOrDefault(h => h.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+        var primaryCn = desiredHosts.FirstOrDefault(h => h.Equals("webgallery.local", StringComparison.OrdinalIgnoreCase))
+                        ?? desiredHosts.FirstOrDefault(h => h.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
                         ?? "localhost";
         var req = new CertificateRequest(
             $"CN={primaryCn}, O=Web Gallery Local",
@@ -221,7 +222,12 @@ public sealed class LocalTlsService
             set.Add(clean);
             if (!clean.Contains('.')) set.Add($"{clean}.local");
         }
-        set.Add("webgallery.local");
+        var mdnsHost = (config["WEBGALLERY_MDNS_HOST"] ?? "webgallery.local").Trim().TrimEnd('.').ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(mdnsHost))
+        {
+            if (!mdnsHost.Contains('.')) mdnsHost += ".local";
+            set.Add(mdnsHost);
+        }
 
         var extra = config["WEBGALLERY_TLS_HOSTS"] ?? "";
         foreach (var item in extra.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
