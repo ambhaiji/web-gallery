@@ -3,7 +3,7 @@ import { VirtualGrid } from './grid.js';
 import { Lightbox } from './lightbox.js';
 import {
     mediaUrl, thumbUrl, metaUrl, debounce,
-    formatSize, formatDuration, formatDate, plural, extOf, sortEntries, svgIcon,
+    formatSize, formatDuration, formatDate, plural, extOf, sortEntries, svgIcon, enableDragScroll,
 } from './util.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -34,6 +34,8 @@ class SwissApp {
         this.tooltipTimer = null;
 
         this.mountIcons();
+        this.crumbScroll = enableDragScroll($('#breadcrumbsWrap'));
+        this.navScroll = enableDragScroll($('#navFilters'));
 
         this.ws = new WsClient({ onStatus: (up) => this.onConnection(up) });
         this.lightbox = new Lightbox($('#lightbox'), {
@@ -67,8 +69,9 @@ class SwissApp {
 
     mountIcons() {
         $('#upBtn').appendChild(svgIcon('up', 16));
+        $('#editPathBtn').appendChild(svgIcon('path', 15));
+        $('#cancelPathBtn').appendChild(svgIcon('close', 15));
         $('#searchIconSlot').appendChild(svgIcon('search', 15));
-        $('#toggleToolsBtn').appendChild(svgIcon('path', 16));
         $('#installBtn').appendChild(svgIcon('install', 16));
         $('#emptyIconSlot').appendChild(svgIcon('folder', 36));
 
@@ -82,19 +85,23 @@ class SwissApp {
     }
 
     bind() {
+        $('#editPathBtn').addEventListener('click', () => this.openPathEditor());
+        $('#cancelPathBtn').addEventListener('click', () => this.closePathEditor());
         $('#pathForm').addEventListener('submit', (e) => {
             e.preventDefault();
             const val = $('#pathInput').value.trim();
+            this.closePathEditor();
             if (val) this.navigate(val);
-            $('#pathForm').classList.remove('mobile-open');
-            $('#toggleToolsBtn').setAttribute('aria-expanded', 'false');
         });
+        $('#pathInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                this.closePathEditor();
+                $('#editPathBtn').focus();
+            }
+        });
+
         $('#upBtn').addEventListener('click', () => { if (this.parent) this.navigate(this.parent); });
-        $('#toggleToolsBtn').addEventListener('click', () => {
-            const open = $('#pathForm').classList.toggle('mobile-open');
-            $('#toggleToolsBtn').setAttribute('aria-expanded', String(open));
-            if (open) { $('#pathInput').focus(); $('#pathInput').select(); }
-        });
 
         $('#searchInput').addEventListener('input', debounce((e) => {
             this.query = e.target.value.trim().toLowerCase();
@@ -123,9 +130,27 @@ class SwissApp {
         $('#tooltip').addEventListener('mouseenter', () => clearTimeout(this.tooltipTimer));
         $('#tooltip').addEventListener('mouseleave', () => this.scheduleHideTooltip());
 
+        // Keep current folder visible at right edge of breadcrumb when resizing
+        window.addEventListener('resize', debounce(() => {
+            this.scrollBreadcrumbsToEnd();
+            this.navScroll.update();
+        }, 100));
+
+        // Follow system theme changes when the user has not explicitly overridden it
+        const mql = window.matchMedia('(prefers-color-scheme: light)');
+        mql.addEventListener?.('change', (e) => {
+            if (!localStorage.getItem('wgs-theme')) {
+                this.applyTheme(e.matches);
+            }
+        });
+
         document.addEventListener('keydown', (e) => {
             if (this.lightbox.isOpen()) return;
-            if (e.key === 'Escape') { this.hideTooltip(); return; }
+            if (e.key === 'Escape') {
+                this.hideTooltip();
+                if (!$('#pathForm').classList.contains('hidden')) this.closePathEditor();
+                return;
+            }
             const inInput = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
             if (inInput) return;
             if (e.key === '/') {
@@ -134,9 +159,7 @@ class SwissApp {
                 $('#searchInput').select();
             } else if (e.key === 'g' || e.key === 'G') {
                 e.preventDefault();
-                $('#pathForm').classList.add('mobile-open');
-                $('#pathInput').focus();
-                $('#pathInput').select();
+                this.openPathEditor();
             } else if (e.key === 'v' || e.key === 'V') {
                 e.preventDefault();
                 this.setView(this.view === 'grid' ? 'list' : 'grid');
@@ -155,6 +178,31 @@ class SwissApp {
             if (targetPath && targetPath !== this.path) {
                 this.navigate(targetPath, { pushHistory: false });
             }
+        });
+    }
+
+    openPathEditor() {
+        $('#pathInput').value = this.path;
+        $('#breadcrumbsWrap').classList.add('hidden');
+        $('#editPathBtn').classList.add('hidden');
+        $('#pathForm').classList.remove('hidden');
+        $('#pathInput').focus();
+        $('#pathInput').select();
+    }
+
+    closePathEditor() {
+        $('#pathForm').classList.add('hidden');
+        $('#breadcrumbsWrap').classList.remove('hidden');
+        $('#editPathBtn').classList.remove('hidden');
+        this.scrollBreadcrumbsToEnd();
+    }
+
+    scrollBreadcrumbsToEnd() {
+        const wrap = $('#breadcrumbsWrap');
+        if (!wrap) return;
+        requestAnimationFrame(() => {
+            wrap.scrollLeft = wrap.scrollWidth;
+            this.crumbScroll.update();
         });
     }
 
@@ -232,6 +280,7 @@ class SwissApp {
         badge.hidden = false;
         badge.textContent = fullAccess ? 'All drives' : 'Scoped';
         badge.className = `mode-badge ${fullAccess ? 'full' : 'restricted'}`;
+        requestAnimationFrame(() => this.navScroll.update());
     }
 
     markActiveOrigin() {
@@ -271,6 +320,7 @@ class SwissApp {
         }
     }
 
+    // Full path segments (no opaque "..." truncation) — wheel or drag horizontally when long
     renderBreadcrumbs(path) {
         const box = $('#breadcrumbs');
         box.replaceChildren();
@@ -278,40 +328,26 @@ class SwissApp {
         const parts = path.split(/[\\/]/).filter(Boolean);
         const targets = parts.map((_, i) => parts.slice(0, i + 1).join('\\') + '\\');
 
-        let shown = parts.map((label, i) => ({ label, target: targets[i] }));
-        if (parts.length > 4) {
-            shown = [
-                { label: parts[0], target: targets[0] },
-                { label: '…', target: null },
-                { label: parts[parts.length - 2], target: targets[parts.length - 2] },
-                { label: parts[parts.length - 1], target: targets[parts.length - 1] },
-            ];
-        }
-
-        shown.forEach((seg, i) => {
+        parts.forEach((label, i) => {
             const li = document.createElement('li');
             li.className = 'crumb-item';
-            const isLast = i === shown.length - 1;
-            if (seg.target) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = `crumb${isLast ? ' current' : ''}`;
-                btn.textContent = seg.label;
-                if (isLast) btn.setAttribute('aria-current', 'page');
-                btn.addEventListener('click', () => this.navigate(seg.target));
-                li.appendChild(btn);
-            } else {
-                li.appendChild(Object.assign(document.createElement('span'),
-                    { className: 'crumb-ellipsis', textContent: '…', 'aria-hidden': 'true' }));
-            }
+            const isLast = i === parts.length - 1;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `crumb${isLast ? ' current' : ''}`;
+            btn.textContent = label;
+            if (isLast) btn.setAttribute('aria-current', 'page');
+            btn.addEventListener('click', () => this.navigate(targets[i]));
+            li.appendChild(btn);
+
             if (!isLast) {
                 li.appendChild(Object.assign(document.createElement('span'),
                     { className: 'crumb-sep', textContent: '/', 'aria-hidden': 'true' }));
             }
             box.appendChild(li);
         });
-        const wrap = box.parentElement;
-        if (wrap) requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; });
+
+        this.scrollBreadcrumbsToEnd();
     }
 
     get visible() {
@@ -354,6 +390,7 @@ class SwissApp {
             });
             box.appendChild(btn);
         }
+        requestAnimationFrame(() => this.navScroll.update());
     }
 
     renderStats(items) {
@@ -364,7 +401,7 @@ class SwissApp {
         if (dirs) parts.push(plural(dirs, 'dir'));
         if (files) parts.push(plural(files, 'file'));
         if (size) parts.push(formatSize(size));
-        $('#stats').textContent = parts.join('  /  ') || '0 items';
+        this.grid.endNote.textContent = parts.length ? `${parts.join('  /  ')} — end of folder` : 'End of folder';
     }
 
     renderEmptyState(items) {
@@ -618,23 +655,24 @@ class SwissApp {
 
     loadTheme() {
         const saved = localStorage.getItem('wgs-theme');
-        const isDark = saved ? saved === 'dark' : false; // Swiss Archive defaults to crisp paper light
-        document.body.classList.toggle('dark', isDark);
-        this.syncThemeChrome(isDark);
+        const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+        const isLight = saved ? saved === 'light' : prefersLight;
+        this.applyTheme(isLight);
     }
 
     toggleTheme() {
-        const isDark = document.body.classList.toggle('dark');
-        localStorage.setItem('wgs-theme', isDark ? 'dark' : 'light');
-        this.syncThemeChrome(isDark);
+        const isLight = !document.documentElement.classList.contains('light');
+        localStorage.setItem('wgs-theme', isLight ? 'light' : 'dark');
+        this.applyTheme(isLight);
     }
 
-    syncThemeChrome(isDark) {
+    applyTheme(isLight) {
+        document.documentElement.classList.toggle('light', isLight);
         const btn = $('#themeToggle');
-        btn.replaceChildren(svgIcon(isDark ? 'sun' : 'moon', 16));
-        btn.setAttribute('aria-label', isDark ? 'Switch to archival paper light theme' : 'Switch to carbon dark theme');
+        btn.replaceChildren(svgIcon(isLight ? 'moon' : 'sun', 16));
+        btn.setAttribute('aria-label', isLight ? 'Switch to dark theme' : 'Switch to light theme');
         const meta = $('#themeColorMeta');
-        if (meta) meta.setAttribute('content', isDark ? '#0E0E10' : '#FAFAFA');
+        if (meta) meta.setAttribute('content', isLight ? '#FAFAFA' : '#0E0E10');
     }
 }
 

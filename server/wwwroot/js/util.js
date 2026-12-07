@@ -104,3 +104,91 @@ export function svgIcon(name, size = 18) {
     svg.innerHTML = ICONS[name] || ICONS.image;
     return svg;
 }
+
+/**
+ * Enables desktop horizontal wheel scrolling and mouse-down drag-to-scroll (behaving like touch)
+ * on horizontally overflowing strips (breadcrumbs, tabs), without hijacking normal button clicks.
+ */
+export function enableDragScroll(el) {
+    if (!el) return { update() {} };
+
+    let isDown = false;
+    let dragged = false;
+    let suppressClick = false;
+    let startX = 0;
+    let startScrollLeft = 0;
+
+    const update = () => {
+        const max = el.scrollWidth - el.clientWidth;
+        const scrollable = max > 2;
+        el.classList.toggle('is-scrollable', scrollable);
+        el.classList.toggle('can-scroll-left', scrollable && el.scrollLeft > 2);
+        el.classList.toggle('can-scroll-right', scrollable && el.scrollLeft < max - 2);
+    };
+
+    el.addEventListener('wheel', (e) => {
+        if (el.scrollWidth <= el.clientWidth) return;
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (!delta) return;
+        e.preventDefault();
+        el.scrollLeft += delta;
+        update();
+    }, { passive: false });
+
+    const onMove = (e) => {
+        if (!isDown) return;
+        const dx = e.clientX - startX;
+        if (!dragged && Math.abs(dx) > 5) {
+            dragged = true;
+            el.classList.add('is-dragging');
+        }
+        if (dragged) {
+            e.preventDefault();
+            el.scrollLeft = startScrollLeft - dx;
+            update();
+        }
+    };
+
+    const onUp = () => {
+        if (!isDown) return;
+        isDown = false;
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+        el.classList.remove('is-dragging');
+        if (dragged) {
+            suppressClick = true;
+            setTimeout(() => { suppressClick = false; }, 60);
+        }
+        dragged = false;
+    };
+
+    el.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || el.scrollWidth <= el.clientWidth) return;
+        isDown = true;
+        dragged = false;
+        startX = e.clientX;
+        startScrollLeft = el.scrollLeft;
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        window.addEventListener('blur', onUp);
+    });
+
+    el.addEventListener('click', (e) => {
+        if (suppressClick) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressClick = false;
+        }
+    }, true);
+
+    el.addEventListener('scroll', update, { passive: true });
+    let raf = 0;
+    new ResizeObserver(() => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(update);
+    }).observe(el);
+
+    update();
+    return { update };
+}

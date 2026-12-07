@@ -1,13 +1,13 @@
 {
   "name": "Web Gallery — Swiss Archive",
-  "short_name": "Archive",
+  "short_name": "Web Gallery",
   "description": "Precision Swiss archival media index and streaming browser for local files.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#FAFAFA",
-  "theme_color": "#FAFAFA",
+  "background_color": "#0E0E10",
+  "theme_color": "#0E0E10",
   "icons": [
     {
       "src": "icons/icon-192.png",

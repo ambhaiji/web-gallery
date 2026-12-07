@@ -3,11 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#FAFAFA" id="themeColorMeta">
+    <meta name="theme-color" content="#0E0E10" id="themeColorMeta">
     <meta name="description" content="Precision Swiss archival media index and streaming browser for local files.">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="Archive">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Web Gallery">
     <title>Web Gallery — Swiss Archive</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -15,6 +15,17 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        // Pre-paint theme selection: saved override -> system preference -> dark first
+        (function () {
+            try {
+                var saved = localStorage.getItem('wgs-theme');
+                var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+                var isLight = saved ? saved === 'light' : prefersLight;
+                if (isLight) document.documentElement.classList.add('light');
+            } catch (e) {}
+        })();
+    </script>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -26,6 +37,9 @@
 
     <div class="app-shell" data-app-shell>
         <header class="masthead">
+            <!-- Desktop Row 1: Title | Up + Breadcrumb/Path Combo | Filter + PWA Install + Theme -->
+            <!-- Mobile Row 1: Title | Filter + PWA Install + Theme -->
+            <!-- Mobile Row 2: Up + Breadcrumb/Path Combo -->
             <div class="masthead-row">
                 <div class="brand-cell">
                     <span class="swiss-square" aria-hidden="true"></span>
@@ -33,16 +47,24 @@
                     <span id="modeBadge" class="mode-badge" hidden></span>
                 </div>
 
-                <form id="pathForm" class="path-command" novalidate>
+                <div class="path-group">
                     <button id="upBtn" class="cmd-btn" type="button" title="Parent directory (Alt+Up)" aria-label="Up one folder" disabled></button>
-                    <label class="sr-only" for="pathInput">Server directory path</label>
-                    <input id="pathInput" type="text" spellcheck="false" autocomplete="off"
-                           placeholder="Type server path (e.g. D:\Photos) and press Enter">
-                    <button id="goBtn" class="cmd-submit" type="submit">Open</button>
-                </form>
+                    <div class="pathbar" id="pathBarWrap">
+                        <nav id="breadcrumbsWrap" class="breadcrumbs-wrap" aria-label="Current folder path">
+                            <ol id="breadcrumbs" class="breadcrumbs"></ol>
+                        </nav>
+                        <form id="pathForm" class="path-form hidden" novalidate>
+                            <label class="sr-only" for="pathInput">Server directory path</label>
+                            <input id="pathInput" type="text" spellcheck="false" autocomplete="off"
+                                   placeholder="Type server path (e.g. D:\Photos) and press Enter">
+                            <button id="goBtn" class="cmd-submit" type="submit">Open</button>
+                            <button id="cancelPathBtn" class="path-inline-btn" type="button" aria-label="Cancel path edit"></button>
+                        </form>
+                        <button id="editPathBtn" class="path-inline-btn" type="button" title="Edit path (G)" aria-label="Type a server path"></button>
+                    </div>
+                </div>
 
                 <div class="utility-cell">
-                    <button id="toggleToolsBtn" class="cmd-btn mobile-only" type="button" aria-label="Toggle path and filter controls" aria-expanded="false"></button>
                     <div class="search-box">
                         <span class="search-icon" id="searchIconSlot" aria-hidden="true"></span>
                         <input id="searchInput" type="search" placeholder="Filter… (/)" aria-label="Filter items in current folder">
@@ -52,19 +74,15 @@
                 </div>
             </div>
 
-            <div class="index-bar" id="indexBar">
-                <div class="index-left">
-                    <div id="origins" class="origins" role="navigation" aria-label="Drives and roots"></div>
-                    <span class="rule-v" aria-hidden="true"></span>
-                    <nav class="breadcrumbs-wrap" aria-label="Current folder path">
-                        <ol id="breadcrumbs" class="breadcrumbs"></ol>
-                    </nav>
-                </div>
-                <div id="stats" class="stats" aria-live="polite"></div>
-            </div>
-
+            <!-- Desktop Row 2: Locations | Media Types | Sort | Layout | Frame Size -->
+            <!-- Mobile Row 3: Locations | Media Types -->
+            <!-- Mobile Row 4: Sort | Layout | Frame Size (always visible) -->
             <div class="toolbar-row">
-                <div id="typeTabs" class="type-tabs" role="group" aria-label="Filter by media type"></div>
+                <div id="navFilters" class="nav-filters">
+                    <div id="origins" class="origins" role="navigation" aria-label="Locations"></div>
+                    <span class="rule-v" aria-hidden="true"></span>
+                    <div id="typeTabs" class="type-tabs" role="group" aria-label="Filter by media type"></div>
+                </div>
 
                 <div class="toolbar-right">
                     <label class="sr-only" for="sortSelect">Sort order</label>
@@ -82,10 +100,10 @@
                         <button class="grp-btn" type="button" data-view="list" aria-pressed="false" title="Index list view (V)">Index</button>
                     </div>
 
-                    <div class="btn-group density-group" role="group" aria-label="Grid density">
-                        <button class="grp-btn" type="button" data-density="compact" aria-pressed="false" title="Compact density">S</button>
-                        <button class="grp-btn" type="button" data-density="comfortable" aria-pressed="true" title="Standard density">M</button>
-                        <button class="grp-btn" type="button" data-density="large" aria-pressed="false" title="Large density">L</button>
+                    <div class="btn-group density-group" role="group" aria-label="Frame size">
+                        <button class="grp-btn" type="button" data-density="compact" aria-pressed="false" title="Compact frame size">S</button>
+                        <button class="grp-btn" type="button" data-density="comfortable" aria-pressed="true" title="Standard frame size">M</button>
+                        <button class="grp-btn" type="button" data-density="large" aria-pressed="false" title="Large frame size">L</button>
                     </div>
                 </div>
             </div>
