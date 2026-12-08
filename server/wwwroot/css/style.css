@@ -537,6 +537,7 @@ select:focus { border-color: var(--signal); outline: none; }
     border: 1px solid var(--rule);
     border-radius: 2px;
     overflow: hidden;
+    contain: layout style paint;
     transition: border-color 110ms ease;
 }
 .cell:hover, .cell:focus-within {
@@ -573,7 +574,7 @@ select:focus { border-color: var(--signal); outline: none; }
     object-fit: cover;
     display: block;
     opacity: 0;
-    transition: opacity 180ms ease;
+    transition: opacity 100ms ease;
 }
 .thumb.loaded { opacity: 1; }
 

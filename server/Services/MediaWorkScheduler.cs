@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 
 namespace WebGallery.Services;
 
@@ -157,9 +158,22 @@ public sealed class MediaWorkScheduler : IDisposable
         private void WorkerLoop(int workerIndex)
         {
             var token = _shutdown.Token;
+            var processedSinceCleanup = 0;
             while (!token.IsCancellationRequested)
             {
-                try { _signal.Wait(token); }
+                try
+                {
+                    if (!_signal.Wait(1500, token))
+                    {
+                        DrainStaMessages();
+                        if (processedSinceCleanup > 0)
+                        {
+                            CoFreeUnusedLibraries();
+                            processedSinceCleanup = 0;
+                        }
+                        continue;
+                    }
+                }
                 catch (OperationCanceledException) { break; }
 
                 if (!_stack.TryPop(out var item)) continue;
@@ -189,9 +203,53 @@ public sealed class MediaWorkScheduler : IDisposable
 
                 Interlocked.Increment(ref _throttledBusy);
                 try { item.Execute(); }
-                finally { Interlocked.Decrement(ref _throttledBusy); }
+                finally
+                {
+                    Interlocked.Decrement(ref _throttledBusy);
+                    DrainStaMessages();
+                    if (++processedSinceCleanup >= 128)
+                    {
+                        CoFreeUnusedLibraries();
+                        processedSinceCleanup = 0;
+                    }
+                }
             }
         }
+
+        private static void DrainStaMessages()
+        {
+            while (PeekMessage(out var msg, IntPtr.Zero, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+        }
+
+        private const uint PM_REMOVE = 0x0001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public UIntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public int ptX;
+            public int ptY;
+        }
+
+        [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
+        private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
+        private static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll", EntryPoint = "DispatchMessageW")]
+        private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+        [DllImport("ole32.dll")]
+        private static extern void CoFreeUnusedLibraries();
 
         public void Dispose()
         {

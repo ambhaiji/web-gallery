@@ -1,4 +1,4 @@
-const CACHE_NAME = 'web-gallery-swiss-v6';
+const CACHE_NAME = 'web-gallery-swiss-v7';
 const SHELL_ASSETS = [
     '/',
     '/index.html',

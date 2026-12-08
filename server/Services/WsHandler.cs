@@ -96,7 +96,7 @@ public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsH
         {
             case "drives":
                 _ = sendAsync(guard.Configured
-                    ? Ok(id, new { entries = fs.GetOrigins(), fullAccess = guard.FullAccess })
+                    ? JsonSerializer.SerializeToUtf8Bytes(new { id, ok = true, entries = fs.GetOrigins(), fullAccess = guard.FullAccess }, Json)
                     : Error(id, PathGuard.SetupHint));
                 return;
 
@@ -139,12 +139,14 @@ public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsH
             if (flat)
             {
                 var (parent, entries, truncated, scannedDirs) = fs.ListFlat(full, ct);
-                return Ok(id, new { path = full, parent, entries, flat = true, truncated, scannedDirs });
+                return JsonSerializer.SerializeToUtf8Bytes(
+                    new { id, ok = true, path = full, parent, entries, flat = true, truncated, scannedDirs }, Json);
             }
             else
             {
                 var (parent, entries) = fs.List(full);
-                return Ok(id, new { path = full, parent, entries, flat = false, truncated = false, scannedDirs = 1 });
+                return JsonSerializer.SerializeToUtf8Bytes(
+                    new { id, ok = true, path = full, parent, entries, flat = false, truncated = false, scannedDirs = 1 }, Json);
             }
         }
         catch (OperationCanceledException)
@@ -161,21 +163,6 @@ public sealed class WsHandler(PathGuard guard, FileSystemService fs, ILogger<WsH
         }
     }
 
-    private static byte[] Ok(string id, object payload)
-    {
-        using var ms = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(ms))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("id", id);
-            writer.WriteBoolean("ok", true);
-            foreach (var prop in JsonSerializer.SerializeToElement(payload, Json).EnumerateObject())
-                prop.WriteTo(writer);
-            writer.WriteEndObject();
-        }
-        return ms.ToArray();
-    }
-
     private static byte[] Error(string id, string error) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { id, ok = false, error }, Json));
+        JsonSerializer.SerializeToUtf8Bytes(new { id, ok = false, error }, Json);
 }
