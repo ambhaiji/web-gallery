@@ -1,0 +1,89 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Windows Setup .exe & Portable ZIP
+        shell: pwsh
+        run: |
+          .\scripts\build-installer.ps1 -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $exe = "dist\WebGallery-Setup-v$ver-win-x64.exe"
+          $zip = "dist\WebGallery-v$ver-win-x64-portable.zip"
+          $sums = "dist\SHA256SUMS.txt"
+
+          $notes = @"
+          ## Web Gallery $tag
+
+          Self-contained Windows x64 installer and portable build — **no external .NET or Windows App SDK runtime required**.
+
+          ### Downloads
+          - **\`WebGallery-Setup-v$ver-win-x64.exe\`** — Standard Windows Setup installer (installs per-user into \`%LOCALAPPDATA%\Programs\WebGallery\` with Start Menu shortcut, optional Start with Windows, and clean uninstall via Windows Settings → Installed Apps).
+          - **\`WebGallery-v$ver-win-x64-portable.zip\`** — Extract anywhere and run \`WebGalleryApp.exe\`.
+
+          ### Highlights
+          - **Native WinUI 3 Admin & System Tray App** with Master On/Off switch, full \`.env\` configuration editor, dynamic **All Drives ↔ Scoped Folders** switcher with Windows Folder Picker, built-in client certificate issuer/revoker, and live log viewer.
+          - **Swiss Archival PWA Frontend** with dark-first system theme, WCAG 2.2 AA contrast, desktop zoom/pan, recursive **Flatten**, live filter-synced media type counts, Firefox Android/Desktop PWA icon support, and URL path privacy (\`/\`).
+          - **Private Local Root CA + HTTPS-Only + Mutual TLS (mTLS)** with live client certificate revocation and one-time \`/setup-https\` device onboarding.
+          - **Built-in RFC 6762/6763 mDNS Responder** (\`webgallery.local\`) with Android legacy-unicast support.
+          - **Priority Multithreading** so video playback immediately preempts background thumbnail/metadata workers, plus silent Release builds by default.
+          "@
+
+          $exists = $false
+          try {
+            gh release view $tag 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch {}
+
+          if ($exists) {
+            gh release upload $tag $exe $zip $sums --clobber
+          } else {
+            gh release create $tag $exe $zip $sums --title "Web Gallery $tag" --notes $notes
+          }

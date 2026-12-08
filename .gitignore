@@ -13,3 +13,4 @@ __pycache__/
 test-media/
 .worktrees/
 server/certs/
+dist/
