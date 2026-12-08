@@ -26,6 +26,16 @@ public sealed class LocalTlsService
 
     private static readonly JsonSerializerOptions PrettyJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
+    private sealed class RevocationCacheEntry
+    {
+        public long LastCheckedTick;
+        public DateTime LastWriteUtc;
+        public volatile HashSet<string> Serials = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RevocationCacheEntry> RevocationCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public sealed record TlsMaterial(
         X509Certificate2 ServerCertificate,
         X509Certificate2? CaPublicCertificate,
@@ -330,10 +340,9 @@ public sealed class LocalTlsService
         }
 
         // Live revocation check (takes effect immediately without server restart)
-        var serial = clientCert.SerialNumber.ToUpperInvariant();
-        if (LoadRevokedSerials(certDir).Contains(serial))
+        if (IsSerialRevokedCached(certDir, clientCert.SerialNumber))
         {
-            log?.LogWarning("mTLS rejected REVOKED client cert: {Subject} (Serial: {Serial})", clientCert.Subject, serial);
+            log?.LogWarning("mTLS rejected REVOKED client cert: {Subject} (Serial: {Serial})", clientCert.Subject, clientCert.SerialNumber);
             return false;
         }
 
@@ -356,6 +365,44 @@ public sealed class LocalTlsService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Fast O(1) per-request check for connections whose client certificate already passed full
+    /// cryptographic chain + EKU validation during Kestrel's TLS handshake.
+    /// Checks expiry and a lock-free cached view of revoked.txt (refreshed on mtime change within ~500ms)
+    /// without invoking Windows CryptoAPI (X509Chain.Build) on every thumbnail/API request.
+    /// </summary>
+    public static bool IsClientCertificateActiveFast(X509Certificate2 clientCert, string certDir)
+    {
+        if (DateTime.UtcNow > clientCert.NotAfter.ToUniversalTime())
+            return false;
+        return !IsSerialRevokedCached(certDir, clientCert.SerialNumber);
+    }
+
+    private static bool IsSerialRevokedCached(string certDir, string serial)
+    {
+        var entry = RevocationCache.GetOrAdd(certDir, _ => new RevocationCacheEntry());
+        var nowTick = Environment.TickCount64;
+        if (nowTick - Volatile.Read(ref entry.LastCheckedTick) >= 500)
+        {
+            lock (entry)
+            {
+                nowTick = Environment.TickCount64;
+                if (nowTick - entry.LastCheckedTick >= 500)
+                {
+                    var path = Path.Combine(certDir, "revoked.txt");
+                    var mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+                    if (mtime != entry.LastWriteUtc)
+                    {
+                        entry.Serials = LoadRevokedSerials(certDir);
+                        entry.LastWriteUtc = mtime;
+                    }
+                    Volatile.Write(ref entry.LastCheckedTick, nowTick);
+                }
+            }
+        }
+        return entry.Serials.Contains(serial);
     }
 
     private static void SaveClientRegistry(string certDir, List<ClientCertRecord> list)

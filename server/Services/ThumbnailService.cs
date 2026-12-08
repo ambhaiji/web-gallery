@@ -13,13 +13,75 @@ namespace WebGallery.Services;
 /// </summary>
 public sealed class ThumbnailService(MediaWorkScheduler scheduler)
 {
+    private const long MaxCacheBytes = 64L * 1024 * 1024; // 64 MB bounded in-memory JPEG LRU cache
+    private readonly object _cacheLock = new();
+    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _cacheMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<CacheEntry> _lru = new();
+    private long _cacheBytes;
+
+    private sealed record CacheEntry(string Key, byte[] Data);
+
     private static readonly HashSet<string> GdiImageExts = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".gif", ".bmp",
     };
 
-    public Task<byte[]?> GetJpegAsync(string path, int size, CancellationToken ct) =>
-        scheduler.RunThumbAsync(() => Extract(path, size), ct);
+    public async Task<byte[]?> GetJpegAsync(string path, int size, CancellationToken ct)
+    {
+        long mtimeTicks = 0;
+        try { mtimeTicks = File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+        var key = $"{path}|{size}|{mtimeTicks}";
+
+        if (TryGetCached(key, out var cached))
+            return cached;
+
+        var bytes = await scheduler.RunThumbAsync(() => Extract(path, size), ct);
+        if (bytes is not null)
+            PutCached(key, bytes);
+        return bytes;
+    }
+
+    private bool TryGetCached(string key, out byte[]? data)
+    {
+        lock (_cacheLock)
+        {
+            if (_cacheMap.TryGetValue(key, out var node))
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                data = node.Value.Data;
+                return true;
+            }
+        }
+        data = null;
+        return false;
+    }
+
+    private void PutCached(string key, byte[] data)
+    {
+        if (data.Length > MaxCacheBytes / 4) return;
+        lock (_cacheLock)
+        {
+            if (_cacheMap.TryGetValue(key, out var existing))
+            {
+                _cacheBytes -= existing.Value.Data.Length;
+                _lru.Remove(existing);
+                _cacheMap.Remove(key);
+            }
+
+            var node = new LinkedListNode<CacheEntry>(new CacheEntry(key, data));
+            _lru.AddFirst(node);
+            _cacheMap[key] = node;
+            _cacheBytes += data.Length;
+
+            while (_cacheBytes > MaxCacheBytes && _lru.Last is { } tail)
+            {
+                _cacheBytes -= tail.Value.Data.Length;
+                _cacheMap.Remove(tail.Value.Key);
+                _lru.RemoveLast();
+            }
+        }
+    }
 
     private static byte[]? Extract(string path, int size)
     {

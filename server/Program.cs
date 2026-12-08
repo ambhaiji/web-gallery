@@ -296,8 +296,9 @@ app.Use(async (ctx, next) =>
             if (!isPublicBrandingAsset)
             {
                 var clientCert = ctx.Connection.ClientCertificate;
-                if (clientCert is null ||
-                    !LocalTlsService.ValidateClientCertificate(clientCert, tls!.CaPublicCertificate, tls.CertDir, mtlsLogger))
+                // Kestrel's TLS handshake already verified chain/CA/EKU; here we do an O(1) cached
+                // expiry + live-revocation check so thumbnail bursts never serialize on CryptoAPI.
+                if (clientCert is null || !LocalTlsService.IsClientCertificateActiveFast(clientCert, tls!.CertDir))
                 {
                     ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await ctx.Response.WriteAsync("A valid client certificate signed by the local Root CA is required.");

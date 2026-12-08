@@ -119,7 +119,7 @@ public sealed class MediaWorkScheduler : IDisposable
                 var t = new Thread(() => WorkerLoop(idx))
                 {
                     IsBackground = true,
-                    Priority = ThreadPriority.BelowNormal,
+                    Priority = ThreadPriority.Normal,
                     Name = $"{prefix}-{idx + 1}",
                 };
                 t.SetApartmentState(ApartmentState.STA);
