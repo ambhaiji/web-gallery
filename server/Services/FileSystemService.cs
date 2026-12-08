@@ -12,9 +12,32 @@ public sealed record FsEntry(
     string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RelDir = null);
 
-public sealed class FileSystemService(PathGuard guard)
+public sealed class FileSystemService
 {
     public const int DefaultMaxFlatEntries = 100_000;
+
+    private readonly PathGuard guard;
+
+    /// <summary>Maximum media entries returned by recursive flatten; 0 means unlimited.</summary>
+    public int MaxFlatEntries { get; }
+
+    public FileSystemService(PathGuard guard, IConfiguration config)
+    {
+        this.guard = guard;
+        var raw = config["WEBGALLERY_MAX_FLAT_ENTRIES"];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            MaxFlatEntries = DefaultMaxFlatEntries;
+        }
+        else if (int.TryParse(raw.Trim(), out var parsed))
+        {
+            MaxFlatEntries = parsed <= 0 ? 0 : parsed;
+        }
+        else
+        {
+            MaxFlatEntries = DefaultMaxFlatEntries;
+        }
+    }
 
     /// <summary>Top-level locations: real drives in full-access mode, configured roots otherwise.</summary>
     public List<FsEntry> GetOrigins()
@@ -77,8 +100,9 @@ public sealed class FileSystemService(PathGuard guard)
     public (string Parent, List<FsEntry> Entries, bool Truncated, int ScannedDirs) ListFlat(
         string fullPath,
         CancellationToken ct,
-        int maxEntries = DefaultMaxFlatEntries)
+        int? maxEntriesOverride = null)
     {
+        var limit = maxEntriesOverride ?? MaxFlatEntries; // 0 = no limit
         var rootDir = new DirectoryInfo(fullPath);
         if (!rootDir.Exists) throw new DirectoryNotFoundException($"Directory not found: {fullPath}");
 
@@ -148,7 +172,7 @@ public sealed class FileSystemService(PathGuard guard)
                             kind,
                             relDir));
 
-                        if (entries.Count >= maxEntries)
+                        if (limit > 0 && entries.Count >= limit)
                         {
                             truncated = true;
                             return (ResolveAllowedParent(rootDir), entries, truncated, scannedDirs);

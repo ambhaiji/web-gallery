@@ -10,7 +10,7 @@ See [DESIGN.md](DESIGN.md) for architecture, [SECURITY-ARCHITECTURE.md](SECURITY
 - **Installable PWA** — app-shell Service Worker (bypasses `/api/*` and `/ws` so HTTP Range seeking stays native), WCAG 2.2 AA accessibility, dark-first / system-theme Swiss Archival UI, 2-row desktop / 4-row mobile layout.
 - **Recursive Flatten** — toggle **Flatten** (`F`) to display all media across all nested subfolders in one virtualized view, with subfolder-aware filtering and Lightbox **Open containing folder** jump.
 - **Touch & Desktop Lightbox** — swipe navigation, swipe-down dismiss, pinch/double-tap zoom on mobile, cursor-anchored scroll-to-zoom + touch-like drag panning on desktop, strict media buffer teardown.
-- **Explorer thumbnails + EXIF fallback** — Windows Shell (`IShellItemImageFactory` STA `THUMBNAILONLY`) with EXIF-orientation-aware bicubic fallback for raster images.
+- **Explorer thumbnails + EXIF fallback + Priority Threading** — Windows Shell (`IShellItemImageFactory` STA `THUMBNAILONLY`) + EXIF-orientation-aware bicubic fallback running on a configurable `BelowNormal` LIFO STA pool (`WEBGALLERY_THUMB_THREADS` / `WEBGALLERY_META_THREADS`: `auto` or numeric), preempted immediately whenever you open a photo or video in the Lightbox.
 
 ## Running (HTTPS-Only Default)
 

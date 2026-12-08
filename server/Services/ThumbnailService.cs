@@ -11,49 +11,15 @@ namespace WebGallery.Services;
 /// For standard raster images where the Shell cache misses (e.g. cold files or virtual/subst drives),
 /// falls back to fast EXIF-orientation-aware System.Drawing bicubic resizing.
 /// </summary>
-public sealed class ThumbnailService
+public sealed class ThumbnailService(MediaWorkScheduler scheduler)
 {
-    private readonly SemaphoreSlim _gate = new(4);
-
     private static readonly HashSet<string> GdiImageExts = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".gif", ".bmp",
     };
 
-    public async Task<byte[]?> GetJpegAsync(string path, int size, CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            return await RunOnStaAsync(() => Extract(path, size), ct);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    private static Task<byte[]?> RunOnStaAsync(Func<byte[]?> work, CancellationToken ct)
-    {
-        var tcs = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            if (ct.IsCancellationRequested)
-            {
-                tcs.TrySetCanceled(ct);
-                return;
-            }
-            try { tcs.TrySetResult(work()); }
-            catch (Exception ex) { tcs.TrySetException(ex); }
-        })
-        {
-            IsBackground = true,
-            Name = "ThumbSTA",
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return tcs.Task;
-    }
+    public Task<byte[]?> GetJpegAsync(string path, int size, CancellationToken ct) =>
+        scheduler.RunThumbAsync(() => Extract(path, size), ct);
 
     private static byte[]? Extract(string path, int size)
     {

@@ -6,12 +6,15 @@ namespace WebGallery.Services;
 /// Reads media properties from the Windows Shell property system —
 /// the same metadata Explorer shows in its Length column.
 /// </summary>
-public sealed class MediaMetaService
+public sealed class MediaMetaService(MediaWorkScheduler scheduler)
 {
     // PKEY_Media_Duration: 100ns units, VT_UI8
     private static readonly Guid MediaFmtId = new("64440490-4C8B-11D1-8B70-080036B11A03");
     private const uint DurationPid = 3;
     private const ushort VT_UI8 = 21;
+
+    public Task<double?> GetDurationSecondsAsync(string path, CancellationToken ct) =>
+        scheduler.RunMetaAsync(() => GetDurationSeconds(path), ct);
 
     public double? GetDurationSeconds(string path)
     {

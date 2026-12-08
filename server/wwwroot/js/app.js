@@ -34,6 +34,7 @@ class SwissApp {
         this.view = localStorage.getItem('wgs-view') || 'grid';
         this.density = localStorage.getItem('wgs-density') || 'comfortable';
         this.durations = new Map();
+        this.metaControllers = new Map();
         this.deferredInstall = null;
         this.tooltipTimer = null;
 
@@ -46,7 +47,13 @@ class SwissApp {
             onCopy: (item) => this.copyLink(item),
             getDuration: (item, cb) => this.withDuration(item, cb),
             announce: (msg) => this.announce(msg),
+            onOpen: () => {
+                // Free the browser's connection pool & server workers immediately for active media
+                this.abortAllMetaFetches();
+                this.grid.pauseMediaLoading();
+            },
             onOpenFolder: (folder) => {
+                this.grid.resumeMediaLoading();
                 this.flat = false;
                 this.kindFilter = 'all';
                 this.query = '';
@@ -56,6 +63,7 @@ class SwissApp {
                 this.navigate(folder, { pushHistory: false });
             },
             onClose: ({ fromHistory, suppressHistoryBack, item }) => {
+                this.grid.resumeMediaLoading();
                 if (!fromHistory && !suppressHistoryBack && history.state?.lb) history.back();
                 if (!suppressHistoryBack && item) {
                     const idx = this.visible.indexOf(item);
@@ -72,6 +80,7 @@ class SwissApp {
             listRowHeight: 58,
             gap: 10,
             renderCell: (item, el, idx, ctx) => this.renderCell(item, el, idx, ctx),
+            onUnmountCell: (item) => this.abortMetaFetch(item.path),
         });
 
         this.syncDisplayControls();
@@ -504,8 +513,15 @@ class SwissApp {
             const img = document.createElement('img');
             img.className = 'thumb';
             img.decoding = 'async';
+            img.loading = 'lazy';
+            img.fetchPriority = 'low';
             img.alt = '';
-            img.src = thumbUrl(item.path, thumbSize);
+            const url = thumbUrl(item.path, thumbSize);
+            if (this.grid.paused) {
+                img.dataset.deferredSrc = url;
+            } else {
+                img.src = url;
+            }
             img.onload = () => img.classList.add('loaded');
             img.onerror = () => img.replaceWith(this.iconBox(item));
             mediaBox.appendChild(img);
@@ -639,15 +655,44 @@ class SwissApp {
         return box;
     }
 
+    abortMetaFetch(path) {
+        const ctrl = this.metaControllers.get(path);
+        if (ctrl) {
+            ctrl.abort();
+            this.metaControllers.delete(path);
+        }
+    }
+
+    abortAllMetaFetches() {
+        for (const ctrl of this.metaControllers.values()) ctrl.abort();
+        this.metaControllers.clear();
+    }
+
     withDuration(item, cb) {
         const cached = this.durations.get(item.path);
         if (cached !== undefined && !(cached instanceof Promise)) { cb(cached); return; }
-        const promise = cached instanceof Promise ? cached
-            : fetch(metaUrl(item.path))
+        let promise = cached instanceof Promise ? cached : null;
+        if (!promise) {
+            const ctrl = new AbortController();
+            this.metaControllers.set(item.path, ctrl);
+            promise = fetch(metaUrl(item.path), { signal: ctrl.signal, priority: 'low' })
                 .then((r) => (r.ok ? r.json() : { duration: null }))
-                .then(({ duration }) => { this.durations.set(item.path, duration); return duration; })
-                .catch(() => { this.durations.set(item.path, null); return null; });
-        this.durations.set(item.path, promise);
+                .then(({ duration }) => {
+                    this.metaControllers.delete(item.path);
+                    this.durations.set(item.path, duration);
+                    return duration;
+                })
+                .catch((err) => {
+                    this.metaControllers.delete(item.path);
+                    if (err?.name === 'AbortError') {
+                        this.durations.delete(item.path);
+                        return null;
+                    }
+                    this.durations.set(item.path, null);
+                    return null;
+                });
+            this.durations.set(item.path, promise);
+        }
         promise.then(cb);
     }
 

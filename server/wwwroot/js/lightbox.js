@@ -6,9 +6,10 @@
 import { mediaUrl, formatSize, formatDuration, formatDate, extOf, svgIcon } from './util.js';
 
 export class Lightbox {
-    constructor(root, { onCopy, onClose, onStep, onOpenFolder, getDuration, announce } = {}) {
+    constructor(root, { onCopy, onOpen, onClose, onStep, onOpenFolder, getDuration, announce } = {}) {
         this.root = root;
         this.onCopy = onCopy;
+        this.onOpen = onOpen;
         this.onClose = onClose;
         this.onStep = onStep;
         this.onOpenFolder = onOpenFolder;
@@ -144,6 +145,7 @@ export class Lightbox {
         this.root.classList.add('open');
         this.root.classList.remove('hud-hidden');
         this.setBackgroundInert(true);
+        this.onOpen?.();
         this.show();
         this.closeBtn?.focus({ preventScroll: true });
     }
@@ -184,6 +186,7 @@ export class Lightbox {
             img.className = 'lb-media lb-image';
             img.alt = item.name;
             img.decoding = 'async';
+            img.fetchPriority = 'high';
             img.draggable = false;
             img.src = url;
             img.onerror = () => {

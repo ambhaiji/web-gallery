@@ -68,6 +68,7 @@ else
 }
 
 builder.Services.AddSingleton<PathGuard>();
+builder.Services.AddSingleton<MediaWorkScheduler>();
 builder.Services.AddSingleton<FileSystemService>();
 builder.Services.AddSingleton<ThumbnailService>();
 builder.Services.AddSingleton<MediaMetaService>();
@@ -80,6 +81,8 @@ var app = builder.Build();
 if (dotEnvFile is not null) app.Logger.LogInformation("Loaded environment from {File}", dotEnvFile);
 
 var guard = app.Services.GetRequiredService<PathGuard>();
+var scheduler = app.Services.GetRequiredService<MediaWorkScheduler>();
+var fsSvc = app.Services.GetRequiredService<FileSystemService>();
 app.Logger.LogInformation(
     guard.FullAccess
         ? "Access mode: FULL ACCESS (dev flag set) — every local drive is browsable."
@@ -87,6 +90,11 @@ app.Logger.LogInformation(
             ? "Access mode: restricted to roots: {Roots}"
             : "Access mode: NOT CONFIGURED — all requests will fail. " + PathGuard.SetupHint,
     string.Join("; ", guard.Roots));
+app.Logger.LogInformation(
+    "Workers: thumbs={ThumbThreads}, meta={MetaThreads} | Flatten cap: {MaxFlat}",
+    scheduler.ThumbThreadsSpec,
+    scheduler.MetaThreadsSpec,
+    fsSvc.MaxFlatEntries == 0 ? "unlimited (0)" : $"{fsSvc.MaxFlatEntries:N0}");
 
 if (tls is not null)
 {
@@ -273,16 +281,20 @@ app.Map("/ws", async (HttpContext ctx, WsHandler handler) =>
     await handler.RunAsync(socket, ctx.RequestAborted);
 });
 
-// Media plane: streamed, Range-enabled (video seeking, browser caching)
-app.MapGet("/api/media", (string? path, PathGuard pathGuard) =>
+// Media plane: high-priority streamed, Range-enabled (preempts background thumbnail/meta workers)
+app.MapGet("/api/media", async (string? path, PathGuard pathGuard, MediaWorkScheduler work, HttpContext ctx) =>
 {
     var full = pathGuard.Resolve(path, out var reason);
-    if (full is null) return Results.Problem(reason, statusCode: StatusCodes.Status403Forbidden);
+    if (full is null) { await Results.Problem(reason, statusCode: StatusCodes.Status403Forbidden).ExecuteAsync(ctx); return; }
     if (!MediaTypes.TryGet(full, out _, out var mime))
-        return Results.Problem("File type not allowed.", statusCode: StatusCodes.Status403Forbidden);
-    if (!File.Exists(full)) return Results.NotFound();
+    {
+        await Results.Problem("File type not allowed.", statusCode: StatusCodes.Status403Forbidden).ExecuteAsync(ctx);
+        return;
+    }
+    if (!File.Exists(full)) { await Results.NotFound().ExecuteAsync(ctx); return; }
 
-    return Results.File(full, mime, enableRangeProcessing: true);
+    using var lease = work.EnterHighPriorityMedia();
+    await Results.File(full, mime, enableRangeProcessing: true).ExecuteAsync(ctx);
 });
 
 // Thumbnails via the Windows Shell (Explorer's own thumbnail pipeline)
@@ -295,15 +307,22 @@ app.MapGet("/api/thumb", async (string? path, int? size, PathGuard pathGuard, Th
         return Results.Problem("No thumbnail for this file type.", statusCode: StatusCodes.Status403Forbidden);
     if (!File.Exists(full)) return Results.NotFound();
 
-    var jpeg = await thumbs.GetJpegAsync(full, Math.Clamp(size ?? 256, 32, 1024), ctx.RequestAborted);
-    if (jpeg is null) return Results.NotFound();
+    try
+    {
+        var jpeg = await thumbs.GetJpegAsync(full, Math.Clamp(size ?? 256, 32, 1024), ctx.RequestAborted);
+        if (jpeg is null) return Results.NotFound();
 
-    ctx.Response.Headers.CacheControl = "private, max-age=3600";
-    return Results.File(jpeg, "image/jpeg");
+        ctx.Response.Headers.CacheControl = "private, max-age=3600";
+        return Results.File(jpeg, "image/jpeg");
+    }
+    catch (OperationCanceledException)
+    {
+        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+    }
 });
 
-// Media metadata (duration) from the Shell property system; video/audio only
-app.MapGet("/api/meta", (string? path, PathGuard pathGuard, MediaMetaService meta, HttpContext ctx) =>
+// Media metadata (duration) from the Shell property system; video/audio only, offloaded to MetaWorker pool
+app.MapGet("/api/meta", async (string? path, PathGuard pathGuard, MediaMetaService meta, HttpContext ctx) =>
 {
     var full = pathGuard.Resolve(path, out var reason);
     if (full is null) return Results.Problem(reason, statusCode: StatusCodes.Status403Forbidden);
@@ -311,8 +330,16 @@ app.MapGet("/api/meta", (string? path, PathGuard pathGuard, MediaMetaService met
         return Results.Json(new { duration = (double?)null });
     if (!File.Exists(full)) return Results.NotFound();
 
-    ctx.Response.Headers.CacheControl = "private, max-age=3600";
-    return Results.Json(new { duration = meta.GetDurationSeconds(full) });
+    try
+    {
+        var duration = await meta.GetDurationSecondsAsync(full, ctx.RequestAborted);
+        ctx.Response.Headers.CacheControl = "private, max-age=3600";
+        return Results.Json(new { duration });
+    }
+    catch (OperationCanceledException)
+    {
+        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+    }
 });
 
 app.Run();

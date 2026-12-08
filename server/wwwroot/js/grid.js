@@ -10,6 +10,7 @@ export class VirtualGrid {
         gap = 12,
         bufferRows = 2,
         renderCell,
+        onUnmountCell,
     }) {
         this.scroller = scroller;
         this.view = view;
@@ -20,11 +21,13 @@ export class VirtualGrid {
         this.gap = gap;
         this.bufferRows = bufferRows;
         this.renderCell = renderCell;
+        this.onUnmountCell = onUnmountCell;
 
         this.items = [];
         this.mounted = new Map();
         this.activeIndex = 0;
         this.lastWidth = 0;
+        this.paused = false;
 
         this.spacer = document.createElement('div');
         this.spacer.className = 'grid-spacer';
@@ -62,11 +65,56 @@ export class VirtualGrid {
         this.layout();
     }
 
+    unmountElement(index, el) {
+        const img = el.querySelector('img.thumb');
+        if (img && !img.complete) {
+            // Abort in-flight browser fetch so scrolled-past thumbnails never block playback
+            img.onload = null;
+            img.onerror = null;
+            img.src = '';
+            img.removeAttribute('src');
+        }
+        const item = this.items[index];
+        if (item) this.onUnmountCell?.(item, el, index);
+        el.remove();
+    }
+
+    clearMounted() {
+        for (const [index, el] of this.mounted) this.unmountElement(index, el);
+        this.mounted.clear();
+    }
+
+    pauseMediaLoading() {
+        this.paused = true;
+        for (const el of this.mounted.values()) {
+            const img = el.querySelector('img.thumb');
+            if (img && !img.complete && img.getAttribute('src')) {
+                img.dataset.deferredSrc = img.getAttribute('src');
+                img.onload = null;
+                img.onerror = null;
+                img.src = '';
+                img.removeAttribute('src');
+            }
+        }
+    }
+
+    resumeMediaLoading() {
+        this.paused = false;
+        for (const el of this.mounted.values()) {
+            const img = el.querySelector('img.thumb');
+            if (img && img.dataset.deferredSrc) {
+                const src = img.dataset.deferredSrc;
+                delete img.dataset.deferredSrc;
+                img.onload = () => img.classList.add('loaded');
+                img.src = src;
+            }
+        }
+    }
+
     setItems(items) {
         this.items = items;
         this.activeIndex = 0;
-        for (const el of this.mounted.values()) el.remove();
-        this.mounted.clear();
+        this.clearMounted();
         this.scroller.scrollTop = 0;
         this.layout();
     }
@@ -120,8 +168,7 @@ export class VirtualGrid {
         this.endNote.style.top = `${contentBottom}px`;
         this.spacer.style.height = `${contentBottom + (this.items.length ? 56 : 0)}px`;
 
-        for (const el of this.mounted.values()) el.remove();
-        this.mounted.clear();
+        this.clearMounted();
         this.render();
     }
 
@@ -143,7 +190,7 @@ export class VirtualGrid {
 
         for (const [index, el] of this.mounted) {
             if (index < first || index > last) {
-                el.remove();
+                this.unmountElement(index, el);
                 this.mounted.delete(index);
             }
         }

@@ -37,11 +37,13 @@ public sealed class MdnsService : BackgroundService
     private readonly string _serviceInstance;
     private readonly ushort _servicePort;
     private readonly IPAddress? _explicitIp;
+    private readonly bool _allowLegacyUnicast;
     private readonly ILogger<MdnsService> _log;
 
     private sealed record LanNic(string Name, IPAddress IPv4, IPAddress Mask, int? IPv6Index);
 
     public string HostName => _hostName;
+    public bool AllowLegacyUnicast => _allowLegacyUnicast;
 
     public MdnsService(IConfiguration config, ILogger<MdnsService> log)
     {
@@ -65,6 +67,10 @@ public sealed class MdnsService : BackgroundService
         var explicitIpStr = config["WEBGALLERY_MDNS_IP"];
         if (!string.IsNullOrWhiteSpace(explicitIpStr) && IPAddress.TryParse(explicitIpStr.Trim(), out var parsed))
             _explicitIp = parsed;
+
+        var legacyFlag = config["WEBGALLERY_MDNS_LEGACY_UNICAST"];
+        _allowLegacyUnicast = legacyFlag is null ||
+                              (!legacyFlag.Equals("0") && !legacyFlag.Equals("false", StringComparison.OrdinalIgnoreCase));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -85,8 +91,9 @@ public sealed class MdnsService : BackgroundService
             return;
         }
 
-        _log.LogInformation("mDNS active ({Stack}): advertising {Host} -> {Ips} (service {Svc} port {Port})",
+        _log.LogInformation("mDNS active ({Stack}, legacy-unicast={Legacy}): advertising {Host} -> {Ips} (service {Svc} port {Port})",
             (v4Client is not null && v6Client is not null) ? "IPv4+IPv6" : (v4Client is not null ? "IPv4" : "IPv6"),
+            _allowLegacyUnicast ? "on" : "off",
             _hostName,
             string.Join(", ", nics.Select(n => $"{n.IPv4} ({n.Name})")),
             _serviceType,
@@ -342,8 +349,10 @@ public sealed class MdnsService : BackgroundService
         if (!wantHostA && !wantHostAaaaOnly && !wantServicePtr && !wantServiceEnum && !wantInstance)
             return;
 
-        var answerIp = SelectResponseIp(nics, remote.Address);
         var legacyMode = remote.Port != MdnsPort;
+        if (legacyMode && !_allowLegacyUnicast) return;
+
+        var answerIp = SelectResponseIp(nics, remote.Address);
         var replyId = legacyMode ? txId : (ushort)0;
         var questionBytes = legacyMode ? packet.AsSpan(12, offset - 12).ToArray() : [];
         var replyFlags = legacyMode ? (ushort)(0x8400 | (flags & 0x0100)) : (ushort)0x8400;
