@@ -381,10 +381,18 @@ app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
     ContentTypeProvider = contentTypes,
-    // Tiny first-party files: always revalidate (ETag/304) so UI updates land immediately.
+    // Icons are cacheable (avoids Firefox Android 304 reinstall icon drops); code assets always revalidate.
     OnPrepareResponse = ctx =>
     {
-        ctx.Context.Response.Headers.CacheControl = "no-cache";
+        var reqPath = ctx.Context.Request.Path.Value ?? "";
+        if (reqPath.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=86400";
+        }
+        else
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        }
         if (ctx.File.Name.Equals("sw.js", StringComparison.OrdinalIgnoreCase))
             ctx.Context.Response.Headers["Service-Worker-Allowed"] = "/";
     },

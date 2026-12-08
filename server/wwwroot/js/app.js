@@ -24,7 +24,7 @@ class SwissApp {
         this.entries = [];
         this.path = '';
         this.parent = '';
-        this.flat = new URLSearchParams(location.search).get('flat') === '1';
+        this.flat = this.readInitialState().flat;
         this.scannedDirs = 1;
         this.truncated = false;
         this.navToken = 0;
@@ -201,11 +201,10 @@ class SwissApp {
                 this.lightbox.close({ fromHistory: true });
                 return;
             }
-            const params = new URLSearchParams(location.search);
-            const targetPath = e.state?.path || params.get('path');
-            const targetFlat = e.state?.flat ?? (params.get('flat') === '1');
+            const targetPath = e.state?.path;
+            const targetFlat = Boolean(e.state?.flat);
             if (targetPath && (targetPath !== this.path || targetFlat !== this.flat)) {
-                this.flat = Boolean(targetFlat);
+                this.flat = targetFlat;
                 this.syncDisplayControls();
                 this.navigate(targetPath, { pushHistory: false });
             }
@@ -291,16 +290,37 @@ class SwissApp {
         }
     }
 
+    readInitialState() {
+        const params = new URLSearchParams(location.search);
+        const urlPath = params.get('path');
+        const urlFlat = params.get('flat') === '1';
+        if (urlPath) return { path: urlPath, flat: urlFlat };
+        if (history.state?.path) return { path: history.state.path, flat: Boolean(history.state.flat) };
+        try {
+            const raw = sessionStorage.getItem('wg-session-loc');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed?.path) return { path: parsed.path, flat: Boolean(parsed.flat) };
+            }
+        } catch { /* ignore */ }
+        return { path: '', flat: false };
+    }
+
     async onConnection(up) {
         $('#connBanner').classList.toggle('hidden', up);
         if (!up) return;
         try {
             const res = await this.ws.request('drives');
             this.renderOrigins(res.entries, res.fullAccess);
-            const urlPath = new URLSearchParams(location.search).get('path');
-            if (!this.path && urlPath) this.navigate(urlPath, { pushHistory: false });
-            else if (!this.path && res.entries.length) this.navigate(res.entries[0].path, { pushHistory: false });
-            else if (this.path) this.navigate(this.path, { pushHistory: false });
+            const initial = this.readInitialState();
+            if (!this.path && initial.path) {
+                this.flat = initial.flat;
+                this.navigate(initial.path, { pushHistory: false });
+            } else if (!this.path && res.entries.length) {
+                this.navigate(res.entries[0].path, { pushHistory: false });
+            } else if (this.path) {
+                this.navigate(this.path, { pushHistory: false });
+            }
         } catch (err) {
             this.toast(err.message, 'error');
         }
@@ -358,9 +378,12 @@ class SwissApp {
             this.markActiveOrigin();
             this.refresh();
 
-            const nextUrl = `?path=${encodeURIComponent(res.path)}${this.flat ? '&flat=1' : ''}`;
-            if (pushHistory) history.pushState({ path: res.path, flat: this.flat }, '', nextUrl);
-            else history.replaceState({ path: res.path, flat: this.flat }, '', nextUrl);
+            // Keep the URL strictly at "/" so folder paths are never written to browser history or sync,
+            // while preserving in-tab Back button navigation via ephemeral history.state + sessionStorage.
+            const state = { path: res.path, flat: this.flat };
+            try { sessionStorage.setItem('wg-session-loc', JSON.stringify(state)); } catch { /* ignore */ }
+            if (pushHistory) history.pushState(state, '', '/');
+            else history.replaceState(state, '', '/');
 
             if (this.truncated) {
                 this.toast(`Showing first ${res.entries.length.toLocaleString()} media files (flatten limit reached)`, 'info');
@@ -607,7 +630,7 @@ class SwissApp {
                 const files = this.visible.filter((e) => !e.dir);
                 const idx = files.indexOf(item);
                 if (idx >= 0) {
-                    history.pushState({ path: this.path, flat: this.flat, lb: true }, '');
+                    history.pushState({ path: this.path, flat: this.flat, lb: true }, '', '/');
                     this.lightbox.open(files, idx, openBtn);
                 }
             }

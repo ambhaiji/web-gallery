@@ -1,4 +1,4 @@
-const CACHE_NAME = 'web-gallery-swiss-v1';
+const CACHE_NAME = 'web-gallery-swiss-v2';
 const SHELL_ASSETS = [
     '/',
     '/index.html',
@@ -9,9 +9,10 @@ const SHELL_ASSETS = [
     '/js/lightbox.js',
     '/js/util.js',
     '/manifest.webmanifest',
-    '/icons/icon-192.png',
-    '/icons/icon-512.png',
-    '/icons/apple-touch-icon.png',
+    '/icons/icon-192.png?v=2',
+    '/icons/icon-512.png?v=2',
+    '/icons/icon-maskable-512.png?v=2',
+    '/icons/apple-touch-icon.png?v=2',
 ];
 
 self.addEventListener('install', (event) => {
