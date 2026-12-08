@@ -173,7 +173,11 @@ if (httpsEnabled)
                         https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
                         if (requireClientCert)
                         {
-                            https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
+                            // AllowCertificate still sends TLS CertificateRequest (so browsers send/prompt for the client cert)
+                            // and still rejects any invalid/revoked cert during the TLS handshake. Allowing no-cert handshakes
+                            // strictly to reach our middleware below lets Firefox's LOAD_ANONYMOUS icon/manifest fetchers load
+                            // the 5 public branding assets while every app, WS, and API route remains gated by a valid client cert.
+                            https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
                             https.CheckCertificateRevocation = false; // checked live via server/certs/revoked.txt
                             https.ClientCertificateValidation = (clientCert, _, _) =>
                                 LocalTlsService.ValidateClientCertificate(
@@ -279,11 +283,27 @@ app.Use(async (ctx, next) =>
     if (httpsEnabled && ctx.Request.IsHttps)
     {
         ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
-        if (requireClientCert && ctx.Connection.ClientCertificate is null)
+        if (requireClientCert)
         {
-            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await ctx.Response.WriteAsync("A valid client certificate signed by the local Root CA is required.");
-            return;
+            var reqPath = ctx.Request.Path.Value ?? "/";
+            var isPublicBrandingAsset =
+                reqPath.Equals("/manifest.webmanifest", StringComparison.OrdinalIgnoreCase) ||
+                reqPath.Equals("/icons/icon-192.png", StringComparison.OrdinalIgnoreCase) ||
+                reqPath.Equals("/icons/icon-512.png", StringComparison.OrdinalIgnoreCase) ||
+                reqPath.Equals("/icons/icon-maskable-512.png", StringComparison.OrdinalIgnoreCase) ||
+                reqPath.Equals("/icons/apple-touch-icon.png", StringComparison.OrdinalIgnoreCase);
+
+            if (!isPublicBrandingAsset)
+            {
+                var clientCert = ctx.Connection.ClientCertificate;
+                if (clientCert is null ||
+                    !LocalTlsService.ValidateClientCertificate(clientCert, tls!.CaPublicCertificate, tls.CertDir, mtlsLogger))
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await ctx.Response.WriteAsync("A valid client certificate signed by the local Root CA is required.");
+                    return;
+                }
+            }
         }
     }
 

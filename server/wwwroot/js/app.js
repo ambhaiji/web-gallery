@@ -431,29 +431,33 @@ class SwissApp {
         this.scrollBreadcrumbsToEnd();
     }
 
+    get queryMatched() {
+        if (!this.query) return this.entries;
+        return this.entries.filter((e) =>
+            e.name.toLowerCase().includes(this.query) ||
+            (e.relDir && e.relDir.toLowerCase().includes(this.query)));
+    }
+
     get visible() {
-        let list = this.entries;
+        let list = this.queryMatched;
         if (this.kindFilter !== 'all') list = list.filter((e) => e.kind === this.kindFilter);
-        if (this.query) {
-            list = list.filter((e) =>
-                e.name.toLowerCase().includes(this.query) ||
-                (e.relDir && e.relDir.toLowerCase().includes(this.query)));
-        }
         return sortEntries(list, this.sort);
     }
 
     refresh() {
-        const items = this.visible;
-        this.renderTypeTabs();
+        const matched = this.queryMatched;
+        const list = this.kindFilter === 'all' ? matched : matched.filter((e) => e.kind === this.kindFilter);
+        const items = sortEntries(list, this.sort);
+        this.renderTypeTabs(matched);
         this.grid.setItems(items);
         this.renderStats(items);
         this.renderEmptyState(items);
         this.hideTooltip();
     }
 
-    renderTypeTabs() {
-        const counts = { all: this.entries.length, image: 0, video: 0, audio: 0, dir: 0 };
-        for (const e of this.entries) if (counts[e.kind] !== undefined) counts[e.kind]++;
+    renderTypeTabs(source = this.queryMatched) {
+        const counts = { all: source.length, image: 0, video: 0, audio: 0, dir: 0 };
+        for (const e of source) if (counts[e.kind] !== undefined) counts[e.kind]++;
 
         const box = $('#typeTabs');
         box.replaceChildren();
