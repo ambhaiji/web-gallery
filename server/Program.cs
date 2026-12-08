@@ -77,6 +77,46 @@ if (args.Length > 0 && args[0] is "--issue-client" or "--list-clients" or "--rev
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Logging: Release builds default to completely silent (zero stdout/file-path logging);
+// Debug builds default to Information. Override anytime with WEBGALLERY_LOG_LEVEL=none|error|warning|info|debug.
+var logLevelEnv = Environment.GetEnvironmentVariable("WEBGALLERY_LOG_LEVEL")?.Trim();
+LogLevel minLogLevel;
+if (string.IsNullOrEmpty(logLevelEnv))
+{
+#if DEBUG
+    minLogLevel = LogLevel.Information;
+#else
+    minLogLevel = LogLevel.None;
+#endif
+}
+else
+{
+    minLogLevel = logLevelEnv.ToLowerInvariant() switch
+    {
+        "none" or "off" or "0" => LogLevel.None,
+        "critical" or "fatal" => LogLevel.Critical,
+        "error" => LogLevel.Error,
+        "warn" or "warning" => LogLevel.Warning,
+        "info" or "information" => LogLevel.Information,
+        "debug" => LogLevel.Debug,
+        "trace" => LogLevel.Trace,
+        _ => LogLevel.Warning,
+    };
+}
+
+if (minLogLevel == LogLevel.None)
+{
+    builder.Logging.ClearProviders();
+    builder.Logging.SetMinimumLevel(LogLevel.None);
+    builder.Services.Configure<ConsoleLifetimeOptions>(o => o.SuppressStatusMessages = true);
+}
+else
+{
+    builder.Logging.SetMinimumLevel(minLogLevel);
+}
+
+builder.WebHost.ConfigureKestrel(k => k.AddServerHeader = false);
+
 var httpsFlag = Environment.GetEnvironmentVariable("WEBGALLERY_HTTPS");
 var httpsEnabled = httpsFlag is null ||
                    (!httpsFlag.Equals("0") && !httpsFlag.Equals("false", StringComparison.OrdinalIgnoreCase));

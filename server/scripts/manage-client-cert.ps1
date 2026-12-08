@@ -19,7 +19,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $serverDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$exePath = Join-Path $serverDir 'bin\Debug\net10.0-windows\WebGallery.exe'
+$releaseExe = Join-Path $serverDir 'bin\Release\net10.0-windows\WebGallery.exe'
+$debugExe = Join-Path $serverDir 'bin\Debug\net10.0-windows\WebGallery.exe'
+$exePath = if (Test-Path $releaseExe) { $releaseExe } else { $debugExe }
 
 function Invoke-WebGalleryCli([string[]]$CliArgs) {
     Push-Location $serverDir
