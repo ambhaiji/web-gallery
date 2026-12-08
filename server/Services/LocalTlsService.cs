@@ -3,34 +3,59 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 
 namespace WebGallery.Services;
 
 /// <summary>
-/// Manages a private local Root CA and auto-maintained TLS leaf certificate for zero-warning
-/// HTTPS over LAN (Chrome, Firefox, Safari, iOS, Android).
+/// Manages a private local Root CA, auto-maintained TLS server leaf certificate, and optional
+/// Mutual TLS (mTLS) client certificates for zero-warning LAN HTTPS and cryptographic device gating.
 ///
 /// Files written under server/certs/ (gitignored):
-///  - webgallery-ca.crt : Public Root CA cert (PEM) — install once on each phone/PC.
-///  - webgallery-ca.pfx : Private Root CA keypair (never served over HTTP).
-///  - server.pfx        : 365-day leaf cert signed by the local CA, containing SANs for
-///                        localhost, machine.local, custom WEBGALLERY_TLS_HOSTS, and all active LAN IPs.
-///
-/// If the machine's LAN IP changes or the leaf cert is within 30 days of expiry, a fresh leaf
-/// cert is automatically re-signed by the SAME Root CA — client devices keep trusting it
-/// without ever re-installing the Root CA.
+///  - webgallery-ca.crt          : Public Root CA cert (PEM) — install once on each phone/PC.
+///  - webgallery-ca.pfx          : Private Root CA keypair (never served over HTTP).
+///  - server.pfx                 : 365-day server leaf cert signed by the local CA.
+///  - clients/<device>.p12       : RSA-2048 client certificates (id-kp-clientAuth) for mTLS.
+///  - clients/issued.json        : Local registry of issued client certificates.
+///  - revoked.txt                : Revoked client certificate serial numbers (checked live).
 /// </summary>
 public sealed class LocalTlsService
 {
+    private const string OidServerAuth = "1.3.6.1.5.5.7.3.1";
+    private const string OidClientAuth = "1.3.6.1.5.5.7.3.2";
+
+    private static readonly JsonSerializerOptions PrettyJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
     public sealed record TlsMaterial(
         X509Certificate2 ServerCertificate,
+        X509Certificate2? CaPublicCertificate,
         string? PublicCaPemPath,
+        string CertDir,
         string? CaFingerprintSha256,
         IReadOnlyList<string> SanEntries,
         bool IsCustomCert);
 
+    public sealed record ClientCertRecord(
+        string Name,
+        string Serial,
+        string Thumbprint,
+        string P12File,
+        DateTimeOffset IssuedUtc,
+        DateTimeOffset ExpiresUtc);
+
+    public static string ResolveCertDir(IConfiguration config, string contentRoot)
+    {
+        var certDir = config["WEBGALLERY_CERT_DIR"];
+        if (string.IsNullOrWhiteSpace(certDir))
+            certDir = Path.Combine(contentRoot, "certs");
+        Directory.CreateDirectory(certDir);
+        return certDir;
+    }
+
     public static TlsMaterial LoadOrCreate(IConfiguration config, string contentRoot, ILogger? log = null)
     {
+        var certDir = ResolveCertDir(config, contentRoot);
+
         // Optional user-supplied custom certificate (PFX or PEM + KEY, e.g. from mkcert or Let's Encrypt)
         var customPath = config["WEBGALLERY_TLS_CERT"];
         if (!string.IsNullOrWhiteSpace(customPath))
@@ -44,7 +69,6 @@ public sealed class LocalTlsService
             {
                 var fullKey = Path.GetFullPath(keyPath, contentRoot);
                 using var ephemeral = X509Certificate2.CreateFromPemFile(fullCert, fullKey);
-                // Re-export to PKCS#12 so Windows Schannel/Kestrel can use the private key cleanly
                 cert = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null);
             }
             else
@@ -56,20 +80,17 @@ public sealed class LocalTlsService
             string? caPem = !string.IsNullOrWhiteSpace(caOverride) && File.Exists(caOverride)
                 ? Path.GetFullPath(caOverride)
                 : null;
-            return new TlsMaterial(cert, caPem, null, ReadSanList(cert), IsCustomCert: true);
+            X509Certificate2? customCa = caPem is not null ? X509CertificateLoader.LoadCertificateFromFile(caPem) : null;
+            return new TlsMaterial(cert, customCa, caPem, certDir, null, ReadSanList(cert), IsCustomCert: true);
         }
 
         // Built-in Private Local Root CA mode
-        var certDir = config["WEBGALLERY_CERT_DIR"];
-        if (string.IsNullOrWhiteSpace(certDir))
-            certDir = Path.Combine(contentRoot, "certs");
-        Directory.CreateDirectory(certDir);
-
         var caPfxPath = Path.Combine(certDir, "webgallery-ca.pfx");
         var caPemPath = Path.Combine(certDir, "webgallery-ca.crt");
         var leafPfxPath = Path.Combine(certDir, "server.pfx");
 
         using var caCert = LoadOrCreateCa(caPfxPath, caPemPath, log);
+        var caPublic = X509CertificateLoader.LoadCertificate(caCert.RawData);
         var desiredHosts = CollectDesiredHosts(config);
         var desiredIps = CollectDesiredIps(config);
 
@@ -80,8 +101,276 @@ public sealed class LocalTlsService
             .Concat(desiredIps.Select(ip => $"IP:{ip}"))
             .ToArray();
 
-        return new TlsMaterial(serverCert, caPemPath, fingerprint, allSans, IsCustomCert: false);
+        return new TlsMaterial(serverCert, caPublic, caPemPath, certDir, fingerprint, allSans, IsCustomCert: false);
     }
+
+    /// <summary>
+    /// Issues a password-protected RSA-2048 client PKCS#12 (.p12) certificate signed by the local Root CA.
+    /// Compatible with Windows, macOS, iOS, Android, Chrome, Firefox, and Safari.
+    /// </summary>
+    public static (ClientCertRecord Record, string P12Path) IssueClientCertificate(
+        IConfiguration config,
+        string contentRoot,
+        string deviceName,
+        string password,
+        int validDays = 1095)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName))
+            throw new ArgumentException("Device name cannot be empty.", nameof(deviceName));
+
+        var cleanName = deviceName.Trim();
+        var certDir = ResolveCertDir(config, contentRoot);
+        var clientsDir = Path.Combine(certDir, "clients");
+        Directory.CreateDirectory(clientsDir);
+
+        var caPfxPath = Path.Combine(certDir, "webgallery-ca.pfx");
+        var caPemPath = Path.Combine(certDir, "webgallery-ca.crt");
+        using var caCert = LoadOrCreateCa(caPfxPath, caPemPath, log: null);
+
+        // RSA-2048 ensures universal compatibility across Android KeyChain, iOS, Windows, macOS, and all browsers
+        using var clientKey = RSA.Create(2048);
+        var req = new CertificateRequest(
+            $"CN={EscapeDnValue(cleanName)}, OU=Web Gallery Client, O=Web Gallery Local",
+            clientKey,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(
+            certificateAuthority: false,
+            hasPathLengthConstraint: false,
+            pathLengthConstraint: 0,
+            critical: true));
+
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature,
+            critical: true));
+
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid(OidClientAuth)],
+            critical: true));
+
+        req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, critical: false));
+        req.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(
+            caCert, includeKeyIdentifier: true, includeIssuerAndSerial: false));
+
+        var serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] &= 0x7F;
+        if (serial[0] == 0) serial[0] = 1;
+
+        var now = DateTimeOffset.UtcNow;
+        var expires = now.AddDays(Math.Clamp(validDays, 1, 3650));
+
+        // Use explicit X509SignatureGenerator so an ECDSA Root CA can cleanly sign an RSA-2048 client cert
+        X509SignatureGenerator signer;
+        IDisposable caPrivateKey;
+        var caEcdsa = caCert.GetECDsaPrivateKey();
+        if (caEcdsa is not null)
+        {
+            caPrivateKey = caEcdsa;
+            signer = X509SignatureGenerator.CreateForECDsa(caEcdsa);
+        }
+        else
+        {
+            var caRsa = caCert.GetRSAPrivateKey()
+                ?? throw new InvalidOperationException("Local Root CA has no supported private key.");
+            caPrivateKey = caRsa;
+            signer = X509SignatureGenerator.CreateForRSA(caRsa, RSASignaturePadding.Pkcs1);
+        }
+
+        using var _ = caPrivateKey;
+        using var signedPublic = req.Create(caCert.SubjectName, signer, now.AddMinutes(-5), expires, serial);
+        using var withKey = signedPublic.CopyWithPrivateKey(clientKey);
+
+        // Bundle client cert + key + public Root CA in a single .p12 for clean import on iOS/Android/Windows
+        var collection = new X509Certificate2Collection
+        {
+            withKey,
+            X509CertificateLoader.LoadCertificate(caCert.RawData),
+        };
+        var p12Bytes = collection.Export(X509ContentType.Pkcs12, password)
+            ?? throw new InvalidOperationException("Failed to export client PKCS#12 bundle.");
+
+        var fileSafe = SanitizeFileName(cleanName);
+        var fileName = $"{fileSafe}.p12";
+        var p12Path = Path.Combine(clientsDir, fileName);
+        if (File.Exists(p12Path))
+        {
+            fileName = $"{fileSafe}-{Convert.ToHexString(serial[..3]).ToLowerInvariant()}.p12";
+            p12Path = Path.Combine(clientsDir, fileName);
+        }
+        File.WriteAllBytes(p12Path, p12Bytes);
+
+        var record = new ClientCertRecord(
+            Name: cleanName,
+            Serial: withKey.SerialNumber.ToUpperInvariant(),
+            Thumbprint: withKey.Thumbprint.ToUpperInvariant(),
+            P12File: fileName,
+            IssuedUtc: now,
+            ExpiresUtc: expires);
+
+        var list = LoadClientRegistry(certDir);
+        list.Add(record);
+        SaveClientRegistry(certDir, list);
+
+        return (record, p12Path);
+    }
+
+    public static List<ClientCertRecord> LoadClientRegistry(string certDir)
+    {
+        var path = Path.Combine(certDir, "clients", "issued.json");
+        if (!File.Exists(path)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<ClientCertRecord>>(File.ReadAllText(path), PrettyJson) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public static HashSet<string> LoadRevokedSerials(string certDir)
+    {
+        var path = Path.Combine(certDir, "revoked.txt");
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(path)) return set;
+        try
+        {
+            foreach (var raw in File.ReadAllLines(path))
+            {
+                var line = raw.Split('#')[0].Trim();
+                if (line.Length > 0) set.Add(line.Replace(":", "").Replace(" ", "").ToUpperInvariant());
+            }
+        }
+        catch { }
+        return set;
+    }
+
+    /// <summary>Revokes one or more issued client certs by device name, serial number, or thumbprint.</summary>
+    public static int RevokeClientCertificate(string certDir, string nameOrSerial)
+    {
+        var query = nameOrSerial.Trim();
+        var normQuery = query.Replace(":", "").Replace(" ", "").ToUpperInvariant();
+        var registry = LoadClientRegistry(certDir);
+        var revoked = LoadRevokedSerials(certDir);
+        var revokeFile = Path.Combine(certDir, "revoked.txt");
+
+        var matches = registry.Where(r =>
+            r.Name.Equals(query, StringComparison.OrdinalIgnoreCase) ||
+            r.Serial.Equals(normQuery, StringComparison.OrdinalIgnoreCase) ||
+            r.Thumbprint.Equals(normQuery, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        int added = 0;
+        if (matches.Count > 0)
+        {
+            foreach (var m in matches)
+            {
+                if (revoked.Add(m.Serial))
+                {
+                    File.AppendAllText(revokeFile, $"{m.Serial} # {m.Name} (revoked {DateTimeOffset.UtcNow:u}){Environment.NewLine}");
+                    added++;
+                }
+            }
+            return added;
+        }
+
+        // Allow revoking a raw hex serial directly even if not in issued.json
+        if (normQuery.Length >= 8 && normQuery.All(c => Uri.IsHexDigit(c)) && revoked.Add(normQuery))
+        {
+            File.AppendAllText(revokeFile, $"{normQuery} # manual revoke ({DateTimeOffset.UtcNow:u}){Environment.NewLine}");
+            return 1;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Strict mTLS client certificate verification:
+    ///  1. Within validity window
+    ///  2. Must NOT be a CA certificate
+    ///  3. Must explicitly carry TLS Web Client Authentication EKU (1.3.6.1.5.5.7.3.2)
+    ///  4. Cryptographic chain must terminate at our exact local Root CA via CustomRootTrust
+    ///  5. Serial number must not appear in server/certs/revoked.txt (checked live)
+    /// </summary>
+    public static bool ValidateClientCertificate(
+        X509Certificate2? clientCert,
+        X509Certificate2? trustedCa,
+        string certDir,
+        ILogger? log = null)
+    {
+        if (clientCert is null || trustedCa is null) return false;
+
+        var now = DateTime.UtcNow;
+        if (now < clientCert.NotBefore.ToUniversalTime() || now > clientCert.NotAfter.ToUniversalTime())
+        {
+            log?.LogWarning("mTLS rejected expired/not-yet-valid client cert: {Subject}", clientCert.Subject);
+            return false;
+        }
+
+        // Reject any CA cert presented as a client cert
+        var bc = clientCert.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault();
+        if (bc is not null && bc.CertificateAuthority)
+        {
+            log?.LogWarning("mTLS rejected CA certificate used as client cert: {Subject}", clientCert.Subject);
+            return false;
+        }
+
+        // Require explicit id-kp-clientAuth EKU (prevents server.pfx from authenticating as a client)
+        var eku = clientCert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+        bool hasClientAuth = eku is not null &&
+            eku.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value == OidClientAuth);
+        if (!hasClientAuth)
+        {
+            log?.LogWarning("mTLS rejected cert missing clientAuth EKU: {Subject}", clientCert.Subject);
+            return false;
+        }
+
+        // Live revocation check (takes effect immediately without server restart)
+        var serial = clientCert.SerialNumber.ToUpperInvariant();
+        if (LoadRevokedSerials(certDir).Contains(serial))
+        {
+            log?.LogWarning("mTLS rejected REVOKED client cert: {Subject} (Serial: {Serial})", clientCert.Subject, serial);
+            return false;
+        }
+
+        // Cryptographic signature & chain check anchored strictly to our private local Root CA
+        using var chain = new X509Chain();
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(trustedCa);
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(OidClientAuth));
+
+        bool built = chain.Build(clientCert);
+        bool matchesRoot = built &&
+            chain.ChainElements.Count >= 2 &&
+            chain.ChainElements[^1].Certificate.Thumbprint.Equals(trustedCa.Thumbprint, StringComparison.OrdinalIgnoreCase);
+
+        if (!matchesRoot)
+        {
+            log?.LogWarning("mTLS rejected untrusted client cert: {Subject}", clientCert.Subject);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void SaveClientRegistry(string certDir, List<ClientCertRecord> list)
+    {
+        var clientsDir = Path.Combine(certDir, "clients");
+        Directory.CreateDirectory(clientsDir);
+        File.WriteAllText(Path.Combine(clientsDir, "issued.json"), JsonSerializer.Serialize(list, PrettyJson));
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var chars = name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-').ToArray();
+        var s = new string(chars).Trim('-').ToLowerInvariant();
+        return s.Length > 0 ? s : "client";
+    }
+
+    private static string EscapeDnValue(string val) =>
+        val.Replace("\\", "\\\\").Replace(",", "\\,").Replace("+", "\\+").Replace("\"", "\\\"")
+           .Replace("<", "\\<").Replace(">", "\\>").Replace(";", "\\;").Replace("=", "\\=");
 
     private static X509Certificate2 LoadOrCreateCa(string caPfxPath, string caPemPath, ILogger? log)
     {
@@ -104,7 +393,6 @@ public sealed class LocalTlsService
             }
         }
 
-        // ECDSA P-256 Root CA: fast, modern, universally accepted by Windows, macOS, iOS, Android, Chrome, Firefox, Safari
         using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var req = new CertificateRequest(
             "CN=Web Gallery Local Root CA, O=Web Gallery Local",
@@ -181,7 +469,7 @@ public sealed class LocalTlsService
             critical: true));
 
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            [new Oid("1.3.6.1.5.5.7.3.1")], // TLS Web Server Authentication (id-kp-serverAuth)
+            [new Oid(OidServerAuth)],
             critical: true));
 
         var san = new SubjectAlternativeNameBuilder();
@@ -194,10 +482,9 @@ public sealed class LocalTlsService
             caCert, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
         var serial = RandomNumberGenerator.GetBytes(16);
-        serial[0] &= 0x7F; // positive ASN.1 integer
+        serial[0] &= 0x7F;
         if (serial[0] == 0) serial[0] = 1;
 
-        // Strictly <= 398 days for Apple Safari / iOS leaf certificate validity compliance
         var now = DateTimeOffset.UtcNow;
         using var signedPublic = req.Create(caCert, now.AddMinutes(-5), now.AddDays(365), serial);
         using var withKey = signedPublic.CopyWithPrivateKey(leafKey);
@@ -247,7 +534,7 @@ public sealed class LocalTlsService
         {
             if (ip.AddressFamily == AddressFamily.InterNetworkV6 && ip.IsIPv6LinkLocal) return;
             var str = ip.ToString();
-            if (str.StartsWith("169.254.", StringComparison.Ordinal)) return; // APIPA
+            if (str.StartsWith("169.254.", StringComparison.Ordinal)) return;
             if (seen.Add(str)) list.Add(ip);
         }
 
@@ -264,7 +551,7 @@ public sealed class LocalTlsService
                 }
             }
         }
-        catch { /* fall back to loopback + explicit config */ }
+        catch { }
 
         var extra = config["WEBGALLERY_TLS_HOSTS"] ?? "";
         foreach (var item in extra.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

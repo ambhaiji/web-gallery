@@ -1,16 +1,95 @@
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Authentication;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.AspNetCore.StaticFiles;
 using WebGallery.Services;
 
 var dotEnvFile = DotEnv.Load(); // before the builder so env-based config sees .env values
+
+// Built-in mTLS client certificate CLI (--issue-client / --list-clients / --revoke-client)
+if (args.Length > 0 && args[0] is "--issue-client" or "--list-clients" or "--revoke-client")
+{
+    var cliConfig = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    var contentRoot = Directory.GetCurrentDirectory();
+    var certDir = LocalTlsService.ResolveCertDir(cliConfig, contentRoot);
+
+    switch (args[0])
+    {
+        case "--issue-client":
+        {
+            if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+            {
+                Console.Error.WriteLine("Usage: WebGallery --issue-client <device-name> [--password <pin>] [--days <1095>]");
+                return 1;
+            }
+            var deviceName = args[1];
+            string password = "";
+            int days = 1095;
+            for (int i = 2; i < args.Length; i++)
+            {
+                if (args[i] == "--password" && i + 1 < args.Length) password = args[++i];
+                else if (args[i] == "--days" && i + 1 < args.Length && int.TryParse(args[++i], out var d)) days = d;
+            }
+
+            var (rec, p12Path) = LocalTlsService.IssueClientCertificate(cliConfig, contentRoot, deviceName, password, days);
+            Console.WriteLine($"Issued mTLS client certificate for '{rec.Name}'");
+            Console.WriteLine($"  PKCS#12 file : {p12Path}");
+            Console.WriteLine($"  Serial       : {rec.Serial}");
+            Console.WriteLine($"  Thumbprint   : {rec.Thumbprint}");
+            Console.WriteLine($"  Valid until  : {rec.ExpiresUtc:yyyy-MM-dd}");
+            Console.WriteLine("Transfer this .p12 file privately to the device and install it as a User/Client certificate.");
+            return 0;
+        }
+        case "--list-clients":
+        {
+            var registry = LocalTlsService.LoadClientRegistry(certDir);
+            var revoked = LocalTlsService.LoadRevokedSerials(certDir);
+            if (registry.Count == 0)
+            {
+                Console.WriteLine($"No client certificates issued yet in {certDir}.");
+                Console.WriteLine("Issue one with: WebGallery --issue-client \"My-Phone\" --password \"your-pin\"");
+                return 0;
+            }
+            foreach (var r in registry)
+            {
+                var status = revoked.Contains(r.Serial) ? "REVOKED"
+                    : (r.ExpiresUtc < DateTimeOffset.UtcNow ? "EXPIRED" : "ACTIVE");
+                Console.WriteLine($"[{status,-7}] {r.Name}  |  Serial: {r.Serial}  |  Expires: {r.ExpiresUtc:yyyy-MM-dd}  |  File: {r.P12File}");
+            }
+            return 0;
+        }
+        case "--revoke-client":
+        {
+            if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+            {
+                Console.Error.WriteLine("Usage: WebGallery --revoke-client <device-name-or-serial>");
+                return 1;
+            }
+            var count = LocalTlsService.RevokeClientCertificate(certDir, args[1]);
+            Console.WriteLine(count > 0
+                ? $"Revoked {count} client certificate(s) matching '{args[1]}' (takes effect immediately)."
+                : $"No matching active client certificate found for '{args[1]}'.");
+            return count > 0 ? 0 : 1;
+        }
+    }
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
 var httpsFlag = Environment.GetEnvironmentVariable("WEBGALLERY_HTTPS");
 var httpsEnabled = httpsFlag is null ||
                    (!httpsFlag.Equals("0") && !httpsFlag.Equals("false", StringComparison.OrdinalIgnoreCase));
+
+var mtlsFlag = Environment.GetEnvironmentVariable("WEBGALLERY_REQUIRE_CLIENT_CERT");
+var requireClientCert = mtlsFlag is not null &&
+                        (mtlsFlag.Equals("1") || mtlsFlag.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+if (requireClientCert && !httpsEnabled)
+{
+    Console.Error.WriteLine("ERROR: WEBGALLERY_REQUIRE_CLIENT_CERT=1 requires WEBGALLERY_HTTPS=1 (cannot enforce mTLS over plain HTTP).");
+    return 1;
+}
 
 var bindHost = Environment.GetEnvironmentVariable("WEBGALLERY_BIND");
 if (string.IsNullOrWhiteSpace(bindHost)) bindHost = "localhost";
@@ -29,10 +108,17 @@ if (string.IsNullOrWhiteSpace(mdnsHost)) mdnsHost = "webgallery.local";
 if (!mdnsHost.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) mdnsHost += ".local";
 
 LocalTlsService.TlsMaterial? tls = null;
+ILogger? mtlsLogger = null;
 
 if (httpsEnabled)
 {
     tls = LocalTlsService.LoadOrCreate(builder.Configuration, builder.Environment.ContentRootPath);
+    if (requireClientCert && tls.CaPublicCertificate is null)
+    {
+        Console.Error.WriteLine("ERROR: WEBGALLERY_REQUIRE_CLIENT_CERT=1 requires either the built-in local Root CA or WEBGALLERY_TLS_CA_CERT.");
+        return 1;
+    }
+
     builder.WebHost.ConfigureKestrel(kestrel =>
     {
         void Listen(int port, bool useTls)
@@ -45,6 +131,14 @@ if (httpsEnabled)
                     {
                         https.ServerCertificate = tls.ServerCertificate;
                         https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+                        if (requireClientCert)
+                        {
+                            https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
+                            https.CheckCertificateRevocation = false; // checked live via server/certs/revoked.txt
+                            https.ClientCertificateValidation = (clientCert, _, _) =>
+                                LocalTlsService.ValidateClientCertificate(
+                                    clientCert, tls.CaPublicCertificate, tls.CertDir, mtlsLogger);
+                        }
                     });
                 }
             }
@@ -77,6 +171,7 @@ if (mdnsEnabled)
     builder.Services.AddHostedService<MdnsService>();
 
 var app = builder.Build();
+mtlsLogger = app.Logger;
 
 if (dotEnvFile is not null) app.Logger.LogInformation("Loaded environment from {File}", dotEnvFile);
 
@@ -103,7 +198,23 @@ if (tls is not null)
         .Select(s => s[3..])
         .ToArray();
 
-    app.Logger.LogInformation("HTTPS-only transport enabled (TLS 1.2/1.3) on port {HttpsPort}", httpsPort);
+    app.Logger.LogInformation("HTTPS-only transport enabled (TLS 1.2/1.3) on port {HttpsPort} | mTLS client cert: {Mtls}",
+        httpsPort, requireClientCert ? "REQUIRED" : "off");
+    if (requireClientCert)
+    {
+        var activeClients = LocalTlsService.LoadClientRegistry(tls.CertDir)
+            .Count(c => !LocalTlsService.LoadRevokedSerials(tls.CertDir).Contains(c.Serial));
+        if (activeClients == 0)
+        {
+            app.Logger.LogWarning(
+                "mTLS is ENABLED but 0 client certificates have been issued! Issue one with: " +
+                "WebGallery --issue-client \"My-PC\" --password \"pin\" (or server\\scripts\\manage-client-cert.ps1)");
+        }
+        else
+        {
+            app.Logger.LogInformation("mTLS active client certificates: {Count} (revoked.txt checked live)", activeClients);
+        }
+    }
     app.Logger.LogInformation("Open gallery: https://localhost:{HttpsPort}{Mdns}{Lan}",
         httpsPort,
         mdnsEnabled ? $"  |  mDNS: https://{mdnsHost}:{httpsPort}" : "",
@@ -128,6 +239,12 @@ app.Use(async (ctx, next) =>
     if (httpsEnabled && ctx.Request.IsHttps)
     {
         ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
+        if (requireClientCert && ctx.Connection.ClientCertificate is null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsync("A valid client certificate signed by the local Root CA is required.");
+            return;
+        }
     }
 
     if (httpsEnabled && !ctx.Request.IsHttps)
@@ -245,6 +362,11 @@ app.MapGet("/setup-https", (HttpContext ctx) =>
     <ol>
       <li>Run <code>server\scripts\trust-local-ca.ps1</code> (adds the CA to your CurrentUser Trusted Root store — no admin required).</li>
     </ol>
+    <h2>Mutual TLS (Client Certificates)</h2>
+    <ol>
+      <li>Status: <strong>{{(requireClientCert ? "REQUIRED — devices must also install an issued client .p12 certificate" : "Optional (off) — set WEBGALLERY_REQUIRE_CLIENT_CERT=1 after issuing .p12 certs")}}</strong>.</li>
+      <li>On the server PC, issue a per-device <code>.p12</code> with <code>server\scripts\manage-client-cert.ps1 -Issue "My-Phone"</code> and import it privately on your device as a User/Client certificate (never served over HTTP).</li>
+    </ol>
   </main>
 </body>
 </html>
@@ -343,3 +465,4 @@ app.MapGet("/api/meta", async (string? path, PathGuard pathGuard, MediaMetaServi
 });
 
 app.Run();
+return 0;

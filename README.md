@@ -36,7 +36,7 @@ Copy [server/.env.example](server/.env.example) to `server/.env` to persist your
 ## Security Model
 
 - **Fail-closed paths:** If neither `WEBGALLERY_FULL_ACCESS` nor `WEBGALLERY_ROOTS` is set, every request fails with a setup hint. Restricted mode canonicalizes paths with separator guards.
-- **HTTPS-only transfer:** Plain HTTP refuses `/api/*` and `/ws` with `426 Upgrade Required`, redirects browser navigation with `308` to HTTPS, and HTTPS responses enforce HSTS (`max-age=31536000`). Private CA keys (`server/certs/`) are gitignored and never served.
+- **HTTPS-only transfer + optional Mutual TLS (mTLS):** Plain HTTP refuses `/api/*` and `/ws` with `426 Upgrade Required`, redirects browser navigation with `308` to HTTPS, and HTTPS responses enforce HSTS (`max-age=31536000`). Enable `WEBGALLERY_REQUIRE_CLIENT_CERT=1` after issuing per-device `.p12` certificates (`server\scripts\manage-client-cert.ps1 -Issue "My-Phone"`) to cryptographically reject any unauthenticated device at the TLS handshake layer; revoke lost devices live via `-Revoke`. Private CA keys and client `.p12` files (`server/certs/`) are gitignored and never served over HTTP.
 - **Read-only media whitelist:** Only whitelisted image/video/audio extensions are listed or streamed; no write/delete endpoints exist.
 
 ## License
