@@ -48,12 +48,10 @@ class SwissApp {
             getDuration: (item, cb) => this.withDuration(item, cb),
             announce: (msg) => this.announce(msg),
             onOpen: () => {
-                // Free the browser's connection pool & server workers immediately for active media
+                // Free active meta fetches immediately for playback
                 this.abortAllMetaFetches();
-                this.grid.pauseMediaLoading();
             },
             onOpenFolder: (folder) => {
-                this.grid.resumeMediaLoading();
                 this.flat = false;
                 this.kindFilter = 'all';
                 this.query = '';
@@ -63,7 +61,6 @@ class SwissApp {
                 this.navigate(folder, { pushHistory: false });
             },
             onClose: ({ fromHistory, suppressHistoryBack, item }) => {
-                this.grid.resumeMediaLoading();
                 if (!fromHistory && !suppressHistoryBack && history.state?.lb) history.back();
                 if (!suppressHistoryBack && item) {
                     const idx = this.visible.indexOf(item);
@@ -540,15 +537,8 @@ class SwissApp {
             const img = document.createElement('img');
             img.className = 'thumb';
             img.decoding = 'async';
-            img.loading = 'lazy';
-            img.fetchPriority = 'low';
             img.alt = '';
-            const url = thumbUrl(item.path, thumbSize);
-            if (this.grid.paused) {
-                img.dataset.deferredSrc = url;
-            } else {
-                img.src = url;
-            }
+            img.src = thumbUrl(item.path, thumbSize);
             img.onload = () => img.classList.add('loaded');
             img.onerror = () => img.replaceWith(this.iconBox(item));
             mediaBox.appendChild(img);
@@ -702,7 +692,7 @@ class SwissApp {
         if (!promise) {
             const ctrl = new AbortController();
             this.metaControllers.set(item.path, ctrl);
-            promise = fetch(metaUrl(item.path), { signal: ctrl.signal, priority: 'low' })
+            promise = fetch(metaUrl(item.path), { signal: ctrl.signal })
                 .then((r) => (r.ok ? r.json() : { duration: null }))
                 .then(({ duration }) => {
                     this.metaControllers.delete(item.path);
