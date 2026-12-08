@@ -516,6 +516,8 @@ select:focus { border-color: var(--signal); outline: none; }
     overflow-y: auto;
     position: relative;
     overscroll-behavior: contain;
+    overflow-anchor: none;
+    touch-action: pan-y;
     scrollbar-width: thin;
     scrollbar-color: var(--rule-strong) transparent;
 }
@@ -525,7 +527,7 @@ select:focus { border-color: var(--signal); outline: none; }
     border: 2px solid var(--bg);
 }
 
-.grid-spacer { position: relative; }
+.grid-spacer { position: relative; overflow-anchor: none; }
 
 .cell {
     position: absolute;

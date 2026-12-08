@@ -1,5 +1,8 @@
 // Windowed virtual grid & list: uniform cells, responsive mobile column counts,
+// virtual height scaling (bypasses Firefox/Gecko's ~17.89M px CSS height cap for 150k+ items),
 // roving tabindex for WCAG keyboard navigation, and zero nested interactive controls.
+const MAX_SPACER_HEIGHT = 6_000_000;
+
 export class VirtualGrid {
     constructor(scroller, {
         view = 'grid',
@@ -28,6 +31,8 @@ export class VirtualGrid {
         this.activeIndex = 0;
         this.lastWidth = 0;
         this.paused = false;
+        this.realHeight = 0;
+        this.spacerHeight = 0;
 
         this.spacer = document.createElement('div');
         this.spacer.className = 'grid-spacer';
@@ -68,10 +73,9 @@ export class VirtualGrid {
     unmountElement(index, el) {
         const img = el.querySelector('img.thumb');
         if (img && !img.complete) {
-            // Abort in-flight browser fetch so scrolled-past thumbnails never block viewport or playback
+            // Abort in-flight browser fetch cleanly (avoid img.src = '' which resolves to '/' in Firefox)
             img.onload = null;
             img.onerror = null;
-            img.src = '';
             img.removeAttribute('src');
         }
         const item = this.items[index];
@@ -92,7 +96,6 @@ export class VirtualGrid {
                 img.dataset.deferredSrc = img.getAttribute('src');
                 img.onload = null;
                 img.onerror = null;
-                img.src = '';
                 img.removeAttribute('src');
             }
         }
@@ -162,14 +165,27 @@ export class VirtualGrid {
 
         const rows = Math.ceil(this.items.length / this.cols);
         const topPad = this.effectiveGap;
+        const footerPad = this.items.length ? 56 : 0;
         const contentBottom = topPad + rows * this.rowStride;
 
+        this.realHeight = contentBottom + footerPad;
+        this.spacerHeight = Math.min(this.realHeight, MAX_SPACER_HEIGHT);
+
         this.endNote.hidden = this.items.length === 0;
-        this.endNote.style.top = `${contentBottom}px`;
-        this.spacer.style.height = `${contentBottom + (this.items.length ? 56 : 0)}px`;
+        this.endNote.style.top = `${Math.max(0, this.spacerHeight - footerPad)}px`;
+        this.spacer.style.height = `${this.spacerHeight}px`;
 
         this.clearMounted();
         this.render();
+    }
+
+    getVirtualScrollTop() {
+        const domTop = this.scroller.scrollTop;
+        if (this.realHeight <= this.spacerHeight) return domTop;
+        const vh = this.scroller.clientHeight;
+        const maxDom = Math.max(1, this.spacerHeight - vh);
+        const maxReal = Math.max(0, this.realHeight - vh);
+        return (domTop / maxDom) * maxReal;
     }
 
     schedule() {
@@ -183,8 +199,13 @@ export class VirtualGrid {
 
     render() {
         if (!this.items.length || !this.cols) return;
-        const firstRow = Math.max(0, Math.floor(this.scroller.scrollTop / this.rowStride) - this.bufferRows);
-        const lastRow = Math.floor((this.scroller.scrollTop + this.scroller.clientHeight) / this.rowStride) + this.bufferRows;
+        const domTop = this.scroller.scrollTop;
+        const vh = this.scroller.clientHeight;
+        const isScaled = this.realHeight > this.spacerHeight;
+        const vTop = isScaled ? this.getVirtualScrollTop() : domTop;
+
+        const firstRow = Math.max(0, Math.floor(vTop / this.rowStride) - this.bufferRows);
+        const lastRow = Math.floor((vTop + vh) / this.rowStride) + this.bufferRows;
         const first = firstRow * this.cols;
         const last = Math.min(this.items.length - 1, (lastRow + 1) * this.cols - 1);
 
@@ -196,18 +217,26 @@ export class VirtualGrid {
         }
 
         const topPad = this.effectiveGap;
+        const yOffset = isScaled ? (domTop - vTop) : 0;
+
         for (let i = first; i <= last; i++) {
-            if (this.mounted.has(i)) continue;
+            const col = i % this.cols;
+            const row = Math.floor(i / this.cols);
+            const x = this.padX + col * (this.cellWidth + this.effectiveGap);
+            const y = Math.round(topPad + row * this.rowStride + yOffset);
+
+            const existing = this.mounted.get(i);
+            if (existing) {
+                if (isScaled) existing.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+                continue;
+            }
+
             const el = document.createElement('div');
             el.className = `cell cell-${this.view}`;
             el.setAttribute('role', 'listitem');
             el.dataset.index = String(i);
             el.style.width = `${this.cellWidth}px`;
             el.style.height = `${this.cellHeight}px`;
-            const col = i % this.cols;
-            const row = Math.floor(i / this.cols);
-            const x = this.padX + col * (this.cellWidth + this.effectiveGap);
-            const y = topPad + row * this.rowStride;
             el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
 
             this.renderCell(this.items[i], el, i, {
@@ -251,11 +280,22 @@ export class VirtualGrid {
         if (i < 0 || i >= this.items.length) return;
         this.updateRovingTabindex(i);
         const top = this.effectiveGap + Math.floor(i / this.cols) * this.rowStride;
-        const viewTop = this.scroller.scrollTop;
-        const viewBottom = viewTop + this.scroller.clientHeight;
-        if (top < viewTop) this.scroller.scrollTop = Math.max(0, top - this.effectiveGap);
+        const vh = this.scroller.clientHeight;
+        const viewTop = this.getVirtualScrollTop();
+        const viewBottom = viewTop + vh;
+        let nextRealTop = null;
+        if (top < viewTop) nextRealTop = Math.max(0, top - this.effectiveGap);
         else if (top + this.cellHeight > viewBottom) {
-            this.scroller.scrollTop = top + this.cellHeight + this.effectiveGap - this.scroller.clientHeight;
+            nextRealTop = top + this.cellHeight + this.effectiveGap - vh;
+        }
+        if (nextRealTop !== null) {
+            if (this.realHeight > this.spacerHeight) {
+                const maxReal = Math.max(1, this.realHeight - vh);
+                const maxDom = Math.max(0, this.spacerHeight - vh);
+                this.scroller.scrollTop = (nextRealTop / maxReal) * maxDom;
+            } else {
+                this.scroller.scrollTop = nextRealTop;
+            }
         }
         this.render();
         const btn = this.mounted.get(i)?.querySelector('.cell-open');
