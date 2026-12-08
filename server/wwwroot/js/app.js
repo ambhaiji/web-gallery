@@ -48,10 +48,12 @@ class SwissApp {
             getDuration: (item, cb) => this.withDuration(item, cb),
             announce: (msg) => this.announce(msg),
             onOpen: () => {
-                // Free active meta fetches immediately for playback
+                // Free the browser's connection pool & server workers immediately for active media
                 this.abortAllMetaFetches();
+                this.grid.pauseMediaLoading();
             },
             onOpenFolder: (folder) => {
+                this.grid.resumeMediaLoading();
                 this.flat = false;
                 this.kindFilter = 'all';
                 this.query = '';
@@ -61,6 +63,7 @@ class SwissApp {
                 this.navigate(folder, { pushHistory: false });
             },
             onClose: ({ fromHistory, suppressHistoryBack, item }) => {
+                this.grid.resumeMediaLoading();
                 if (!fromHistory && !suppressHistoryBack && history.state?.lb) history.back();
                 if (!suppressHistoryBack && item) {
                     const idx = this.visible.indexOf(item);
@@ -538,7 +541,12 @@ class SwissApp {
             img.className = 'thumb';
             img.decoding = 'async';
             img.alt = '';
-            img.src = thumbUrl(item.path, thumbSize);
+            const url = thumbUrl(item.path, thumbSize);
+            if (this.grid.paused) {
+                img.dataset.deferredSrc = url;
+            } else {
+                img.src = url;
+            }
             img.onload = () => img.classList.add('loaded');
             img.onerror = () => img.replaceWith(this.iconBox(item));
             mediaBox.appendChild(img);

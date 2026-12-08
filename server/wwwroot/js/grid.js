@@ -27,6 +27,7 @@ export class VirtualGrid {
         this.mounted = new Map();
         this.activeIndex = 0;
         this.lastWidth = 0;
+        this.paused = false;
 
         this.spacer = document.createElement('div');
         this.spacer.className = 'grid-spacer';
@@ -65,6 +66,14 @@ export class VirtualGrid {
     }
 
     unmountElement(index, el) {
+        const img = el.querySelector('img.thumb');
+        if (img && !img.complete) {
+            // Abort in-flight browser fetch so scrolled-past thumbnails never block viewport or playback
+            img.onload = null;
+            img.onerror = null;
+            img.src = '';
+            img.removeAttribute('src');
+        }
         const item = this.items[index];
         if (item) this.onUnmountCell?.(item, el, index);
         el.remove();
@@ -73,6 +82,33 @@ export class VirtualGrid {
     clearMounted() {
         for (const [index, el] of this.mounted) this.unmountElement(index, el);
         this.mounted.clear();
+    }
+
+    pauseMediaLoading() {
+        this.paused = true;
+        for (const el of this.mounted.values()) {
+            const img = el.querySelector('img.thumb');
+            if (img && !img.complete && img.getAttribute('src')) {
+                img.dataset.deferredSrc = img.getAttribute('src');
+                img.onload = null;
+                img.onerror = null;
+                img.src = '';
+                img.removeAttribute('src');
+            }
+        }
+    }
+
+    resumeMediaLoading() {
+        this.paused = false;
+        for (const el of this.mounted.values()) {
+            const img = el.querySelector('img.thumb');
+            if (img && img.dataset.deferredSrc) {
+                const src = img.dataset.deferredSrc;
+                delete img.dataset.deferredSrc;
+                img.onload = () => img.classList.add('loaded');
+                img.src = src;
+            }
+        }
     }
 
     setItems(items) {
