@@ -1,0 +1,607 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="WebGallery.Admin.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Web Gallery Admin">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Fluent Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,140,0" VerticalAlignment="Stretch">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Border Width="14" Height="14" CornerRadius="2" Background="{StaticResource SwissAccentBrush}" />
+                <TextBlock Text="Web Gallery" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+                <TextBlock Text="Admin" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <!-- NavigationView Shell -->
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            PaneDisplayMode="Left"
+            OpenPaneLength="215"
+            CompactPaneLength="48"
+            SelectionChanged="NavView_SelectionChanged">
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview" IsSelected="True">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE80F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAccess" Content="Access &amp; Folders" Tag="access">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8B7;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavNetwork" Content="Network &amp; mDNS" Tag="network">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE774;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavSecurity" Content="Security &amp; Certs" Tag="security">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE72E;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavPerf" Content="Performance &amp; Logs" Tag="perf">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE9D9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <ScrollViewer Padding="28,16,28,28" VerticalScrollBarVisibility="Auto">
+                <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="14">
+
+                    <!-- Global feedback InfoBar -->
+                    <InfoBar x:Name="BannerInfo" IsOpen="False" IsClosable="True" />
+
+                    <!-- ========================================================= -->
+                    <!-- PAGE 1: OVERVIEW                                          -->
+                    <!-- ========================================================= -->
+                    <StackPanel x:Name="PageOverview" Spacing="12" Visibility="Visible">
+                        <TextBlock Text="Overview" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4" />
+
+                        <!-- Master Switch Hero Card -->
+                        <Border Style="{StaticResource SettingCardStyle}" Padding="20,18">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Spacing="6" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#8A8A8A" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="StatusTitle" Text="Server Stopped" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="StatusSubtitle" Text="Toggle the master switch to start Web Gallery." Style="{StaticResource SettingDescStyle}" />
+                                    <TextBlock x:Name="ServerBinaryHint" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <Button x:Name="RestartServerBtn" Content="Restart" Click="RestartServerBtn_Click" IsEnabled="False" />
+                                    <ToggleSwitch x:Name="MasterSwitch" OnContent="On" OffContent="Off" MinWidth="0" Toggled="MasterSwitch_Toggled" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Quick Access Links Card -->
+                        <TextBlock Text="Quick Actions" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Gallery Address" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock x:Name="GalleryUrlText" FontFamily="Consolas" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button x:Name="CopyUrlBtn" Content="Copy URL" Click="CopyUrlBtn_Click" />
+                                        <Button x:Name="OpenGalleryBtn" Content="Open Gallery" Style="{StaticResource AccentButtonStyle}" Click="OpenGalleryBtn_Click" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="AppData Storage &amp; Onboarding" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock x:Name="DataDirText" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button x:Name="OpenSetupPageBtn" Content="Device CA Setup" Click="OpenSetupPageBtn_Click" />
+                                        <Button x:Name="OpenDataDirBtn" Content="Open Folder" Click="OpenDataDirBtn_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Desktop & Tray Preferences -->
+                        <TextBlock Text="Windows Integration" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="14">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Start Web Gallery with Windows" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Launches minimized to the System Tray automatically when you sign in." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="StartWithWindowsSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="StartWithWindowsSwitch_Toggled" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Auto-start server on app launch" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Automatically turn the server on whenever Web Gallery Admin starts." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoStartServerSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="AutoStartServerSwitch_Toggled" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Minimize to System Tray when closed" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Keep the server running silently in the background when you close this window. Use the tray menu to fully quit." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="MinimizeToTraySwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="MinimizeToTraySwitch_Toggled" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- PAGE 2: ACCESS & FOLDERS (DYNAMIC ALL DRIVES <-> SCOPED)  -->
+                    <!-- ========================================================= -->
+                    <StackPanel x:Name="PageAccess" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="Access &amp; Folders" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <TextBlock Text="Choose whether Web Gallery exposes every local drive or only specific allowlisted folders." Style="{StaticResource SettingDescStyle}" />
+
+                        <!-- Dynamic Mode Selector Cards -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="ModeAllDrivesCard" Grid.Column="0" Style="{StaticResource SettingCardStyle}" Padding="16">
+                                <StackPanel Spacing="6">
+                                    <RadioButton x:Name="RadioAllDrives" GroupName="AccessMode" Content="All Drives (Full Access)" FontWeight="SemiBold" Checked="AccessModeRadio_Changed" />
+                                    <TextBlock Text="WEBGALLERY_FULL_ACCESS=1 — Every local Windows drive is browsable. Recommended only on trusted LANs with mTLS enabled." Style="{StaticResource SettingDescStyle}" Margin="28,0,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="ModeScopedCard" Grid.Column="1" Style="{StaticResource SettingCardStyle}" Padding="16">
+                                <StackPanel Spacing="6">
+                                    <RadioButton x:Name="RadioScoped" GroupName="AccessMode" Content="Scoped Folders (Allowlist)" FontWeight="SemiBold" Checked="AccessModeRadio_Changed" />
+                                    <TextBlock Text="WEBGALLERY_ROOTS — Fail-closed allowlist. Only the exact folders you add below (and their subfolders) can be accessed." Style="{StaticResource SettingDescStyle}" Margin="28,0,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Dynamic panel when All Drives is selected -->
+                        <InfoBar
+                            x:Name="FullAccessNotice"
+                            IsOpen="True"
+                            IsClosable="False"
+                            Severity="Informational"
+                            Title="Full drive access is active"
+                            Message="All local Windows drives (C:\, D:\, etc.) are accessible to authenticated clients. Switch to Scoped Folders above anytime to restrict access to specific directories."
+                            Visibility="Collapsed" />
+
+                        <!-- Dynamic panel when Scoped Folders is selected -->
+                        <Border x:Name="ScopedFoldersPanel" Style="{StaticResource SettingCardStyle}" Visibility="Collapsed">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock x:Name="ScopedCountHeader" Text="Allowed Folders (0)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Add directories with the Windows folder picker or enter a path directly." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <Button x:Name="BrowseFolderBtn" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="BrowseFolderBtn_Click" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8F4;" FontSize="14" />
+                                            <TextBlock Text="Add Folder…" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Quick manual path entry -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ManualFolderBox" PlaceholderText="Or paste a folder path (e.g. D:\Photos) and click Add" KeyDown="ManualFolderBox_KeyDown" />
+                                    <Button x:Name="AddManualFolderBtn" Grid.Column="1" Content="Add Path" Click="AddManualFolderBtn_Click" />
+                                </Grid>
+
+                                <!-- Empty state -->
+                                <Border x:Name="EmptyFoldersState" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="18" Visibility="Collapsed">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="6">
+                                        <FontIcon Glyph="&#xE8B7;" FontSize="24" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                                        <TextBlock Text="No folders added yet" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        <TextBlock Text="Click &quot;Add Folder…&quot; above to pick your photo or video directories." Style="{StaticResource SettingDescStyle}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Dynamic list of scoped folders -->
+                                <StackPanel x:Name="ScopedFoldersList" Spacing="8" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- PAGE 3: NETWORK & mDNS                                    -->
+                    <!-- ========================================================= -->
+                    <StackPanel x:Name="PageNetwork" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="Network &amp; mDNS" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4" />
+
+                        <TextBlock Text="Transport &amp; Ports" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="14">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="HTTPS-Only Transport (WEBGALLERY_HTTPS)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Require TLS 1.2/1.3 for all media, thumbnails, and WebSocket traffic." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="HttpsSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="EnvField_Changed" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="220" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Bind Interface (WEBGALLERY_BIND)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Use 0.0.0.0 for LAN/phone access, localhost for this PC only, or specify a custom IP." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="BindPresetCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="BindPresetCombo_SelectionChanged">
+                                        <ComboBoxItem Content="All LAN Interfaces (0.0.0.0)" Tag="0.0.0.0" />
+                                        <ComboBoxItem Content="This PC Only (localhost)" Tag="localhost" />
+                                        <ComboBoxItem Content="Custom IP / Host…" Tag="custom" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <TextBox x:Name="BindCustomBox" Header="Custom Bind Address" PlaceholderText="e.g. 192.168.1.101" Visibility="Collapsed" TextChanged="EnvText_Changed" />
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox x:Name="HttpsPortBox" Grid.Column="0" Header="HTTPS Port (WEBGALLERY_HTTPS_PORT)" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Compact" ValueChanged="EnvNumber_Changed" />
+                                    <NumberBox x:Name="HttpPortBox" Grid.Column="1" Header="HTTP Onboarding Port (0 = disabled)" Minimum="0" Maximum="65535" SpinButtonPlacementMode="Compact" ValueChanged="EnvNumber_Changed" />
+                                </Grid>
+
+                                <TextBox x:Name="ExtraTlsHostsBox" Header="Extra TLS SAN Hostnames / IPs (WEBGALLERY_TLS_HOSTS)" PlaceholderText="Optional comma-separated hosts, e.g. gallery.local,100.64.0.5" TextChanged="EnvText_Changed" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- mDNS Section -->
+                        <TextBlock Text="mDNS Discovery (webgallery.local)" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="14">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Broadcast .local Hostname (WEBGALLERY_MDNS)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Advertise your gallery over RFC 6762/6763 mDNS (UDP 5353) so phones connect without typing an IP." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="MdnsSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="EnvField_Changed" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="MdnsHostBox" Grid.Column="0" Header="mDNS Hostname (WEBGALLERY_MDNS_HOST)" PlaceholderText="webgallery.local" TextChanged="EnvText_Changed" />
+                                    <TextBox x:Name="MdnsIpBox" Grid.Column="1" Header="Explicit LAN IPv4 Override (blank = auto)" PlaceholderText="Auto-detected LAN IPv4" TextChanged="EnvText_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Legacy Unicast Replies (WEBGALLERY_MDNS_LEGACY_UNICAST)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Keep enabled for native Android/browser .local resolution (RFC 6762 §6.7); disable for strict port-5353 multicast only." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="MdnsLegacySwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="EnvField_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Optional Custom TLS Certificate Expander -->
+                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="Custom TLS Certificate (Optional — leave blank to use built-in Local Root CA)">
+                            <StackPanel Spacing="12" Padding="0,4">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CustomCertBox" Header="Certificate File (.pfx or .crt) — WEBGALLERY_TLS_CERT" PlaceholderText="Leave blank for automatic private Local Root CA" TextChanged="EnvText_Changed" />
+                                    <Button Grid.Column="1" Content="Browse…" VerticalAlignment="Bottom" Click="BrowseCustomCertBtn_Click" />
+                                </Grid>
+
+                                <PasswordBox x:Name="CustomCertPwdBox" Header="Certificate Password (WEBGALLERY_TLS_PASSWORD)" PlaceholderText="Optional PFX password" PasswordChanged="CustomCertPwdBox_PasswordChanged" />
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CustomKeyBox" Header="Private Key File (.key, PEM only) — WEBGALLERY_TLS_KEY" PlaceholderText="Only required when using PEM .crt + .key" TextChanged="EnvText_Changed" />
+                                    <Button Grid.Column="1" Content="Browse…" VerticalAlignment="Bottom" Click="BrowseCustomKeyBtn_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- PAGE 4: SECURITY & CERTIFICATES (mTLS)                    -->
+                    <!-- ========================================================= -->
+                    <StackPanel x:Name="PageSecurity" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="Security &amp; Certificates" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4" />
+
+                        <!-- mTLS Master Switch -->
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Require Client Certificate — Mutual TLS (WEBGALLERY_REQUIRE_CLIENT_CERT)" Style="{StaticResource SettingTitleStyle}" />
+                                    <TextBlock Text="Cryptographically restricts gallery access to devices holding an issued .p12 certificate signed by your Local Root CA. Revocations take effect live without restarting." Style="{StaticResource SettingDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="MtlsSwitch" Grid.Column="1" OnContent="Required" OffContent="Off" MinWidth="0" Toggled="EnvField_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Local Root CA Info -->
+                        <TextBlock Text="Private Local Root CA" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="Root CA SHA-256 Fingerprint" Style="{StaticResource SettingTitleStyle}" />
+                                    <TextBlock x:Name="CaFingerprintText" FontFamily="Consolas" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button x:Name="InstallCaBtn" Content="Trust CA on This PC" Click="InstallCaBtn_Click" />
+                                    <Button Content="Open Certs Folder" Click="OpenCertsDirBtn_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Issue New Client Certificate -->
+                        <TextBlock Text="Issue Device Client Certificate (.p12)" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="1.5*" />
+                                        <ColumnDefinition Width="110" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="IssueDeviceNameBox" Grid.Column="0" Header="Device Name" PlaceholderText="e.g. Abbas-Phone" />
+                                    <PasswordBox x:Name="IssuePinBox" Grid.Column="1" Header="Export PIN / Password" PlaceholderText="Required for iOS/Android" />
+                                    <NumberBox x:Name="IssueDaysBox" Grid.Column="2" Header="Valid Days" Value="1095" Minimum="1" Maximum="3650" SpinButtonPlacementMode="Compact" />
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="IssueInstallLocalCheck" Content="Also install into this Windows PC's CurrentUser\My store" VerticalAlignment="Center" />
+                                    <Button x:Name="IssueCertBtn" Grid.Column="1" Content="Issue Client .p12" Style="{StaticResource AccentButtonStyle}" Click="IssueCertBtn_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Issued Devices Registry -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Issued Client Certificates" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Refresh" Click="RefreshClientsBtn_Click" />
+                        </Grid>
+
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="EmptyClientsText" Text="No client certificates issued yet." Style="{StaticResource SettingDescStyle}" Visibility="Collapsed" />
+                                <StackPanel x:Name="IssuedClientsList" Spacing="8" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================================= -->
+                    <!-- PAGE 5: PERFORMANCE & LOGS                                -->
+                    <!-- ========================================================= -->
+                    <StackPanel x:Name="PagePerf" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="Performance &amp; Logs" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4" />
+
+                        <TextBlock Text="Background Worker Threads" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="120" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Thumbnail Worker Threads (WEBGALLERY_THUMB_THREADS)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock x:Name="ThumbThreadHint" Text="Auto uses half of your logical CPU cores (clamped 2..8). Active video playback always preempts workers." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ThumbAutoSwitch" Grid.Column="1" OnContent="Auto" OffContent="Manual" MinWidth="0" Toggled="ThreadAutoSwitch_Toggled" />
+                                    <NumberBox x:Name="ThumbCountBox" Grid.Column="2" Minimum="1" Maximum="64" SpinButtonPlacementMode="Compact" VerticalAlignment="Center" ValueChanged="EnvNumber_Changed" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="120" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Metadata Worker Threads (WEBGALLERY_META_THREADS)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Parallel STA threads for video/audio duration lookups (/api/meta)." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="MetaAutoSwitch" Grid.Column="1" OnContent="Auto" OffContent="Manual" MinWidth="0" Toggled="ThreadAutoSwitch_Toggled" />
+                                    <NumberBox x:Name="MetaCountBox" Grid.Column="2" Minimum="1" Maximum="64" SpinButtonPlacementMode="Compact" VerticalAlignment="Center" ValueChanged="EnvNumber_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Flatten Limit -->
+                        <TextBlock Text="Recursive Flatten Cap" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="150" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Max Flattened Entries (WEBGALLERY_MAX_FLAT_ENTRIES)" Style="{StaticResource SettingTitleStyle}" />
+                                    <TextBlock Text="Memory (especially mobile tab RAM) is the main factor: 50k–100k (~40–80 MB) for phones, 250k–500k or Unlimited (0) on 16–32 GB+ desktop PCs." Style="{StaticResource SettingDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="FlattenUnlimitedSwitch" Grid.Column="1" OnContent="No limit (0)" OffContent="Capped" MinWidth="0" Toggled="FlattenUnlimitedSwitch_Toggled" />
+                                <NumberBox x:Name="FlattenCapBox" Grid.Column="2" Minimum="1000" Maximum="10000000" SmallChange="10000" LargeChange="50000" SpinButtonPlacementMode="Compact" VerticalAlignment="Center" ValueChanged="EnvNumber_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Logging & Live Console -->
+                        <TextBlock Text="Server Diagnostics &amp; Logging" Style="{StaticResource SectionHeadingStyle}" />
+                        <Border Style="{StaticResource SettingCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="200" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Server Log Level (WEBGALLERY_LOG_LEVEL)" Style="{StaticResource SettingTitleStyle}" />
+                                        <TextBlock Text="Release builds stay silent (none) by default so zero file paths or client IPs are logged." Style="{StaticResource SettingDescStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="LogLevelCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="LogLevelCombo_SelectionChanged">
+                                        <ComboBoxItem Content="None (Silent — Recommended)" Tag="none" />
+                                        <ComboBoxItem Content="Error" Tag="error" />
+                                        <ComboBoxItem Content="Warning" Tag="warning" />
+                                        <ComboBoxItem Content="Information" Tag="info" />
+                                        <ComboBoxItem Content="Debug" Tag="debug" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Live Server Output" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="Clear" Click="ClearLogsBtn_Click" />
+                                </Grid>
+
+                                <TextBox
+                                    x:Name="LiveLogBox"
+                                    IsReadOnly="True"
+                                    AcceptsReturn="True"
+                                    TextWrapping="Wrap"
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    Height="180"
+                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                    PlaceholderText="No server log output (server is silent when log level is None)." />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </StackPanel>
+            </ScrollViewer>
+        </NavigationView>
+
+        <!-- Sticky Unsaved Changes Bar -->
+        <Border
+            x:Name="DirtyBar"
+            Grid.Row="2"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="24,12"
+            Visibility="Collapsed">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE946;" FontSize="16" Foreground="{StaticResource SwissAccentBrush}" />
+                    <TextBlock Text="You have unsaved configuration changes." FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button Content="Discard" Click="DiscardBtn_Click" />
+                    <Button Content="Save Only" Click="SaveOnlyBtn_Click" />
+                    <Button x:Name="SaveAndRestartBtn" Content="Save &amp; Restart Server" Style="{StaticResource AccentButtonStyle}" Click="SaveAndRestartBtn_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

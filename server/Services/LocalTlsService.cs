@@ -47,7 +47,11 @@ public sealed class LocalTlsService
     {
         var certDir = config["WEBGALLERY_CERT_DIR"];
         if (string.IsNullOrWhiteSpace(certDir))
-            certDir = Path.Combine(contentRoot, "certs");
+        {
+            var dataDir = config["WEBGALLERY_DATA_DIR"] ?? Environment.GetEnvironmentVariable("WEBGALLERY_DATA_DIR");
+            var baseDir = !string.IsNullOrWhiteSpace(dataDir) ? dataDir.Trim() : contentRoot;
+            certDir = Path.Combine(baseDir, "certs");
+        }
         Directory.CreateDirectory(certDir);
         return certDir;
     }

@@ -532,5 +532,26 @@ app.MapGet("/api/meta", async (string? path, PathGuard pathGuard, MediaMetaServi
     }
 });
 
+// Optional named shutdown event for graceful headless stop from the WinUI 3 tray app
+var shutdownEventName = Environment.GetEnvironmentVariable("WEBGALLERY_SHUTDOWN_EVENT");
+if (!string.IsNullOrWhiteSpace(shutdownEventName))
+{
+    var waitThread = new Thread(() =>
+    {
+        try
+        {
+            using var ev = new EventWaitHandle(false, EventResetMode.ManualReset, shutdownEventName);
+            ev.WaitOne();
+            app.Lifetime.StopApplication();
+        }
+        catch { /* ignore on shutdown */ }
+    })
+    {
+        IsBackground = true,
+        Name = "WebGallery.ShutdownListener",
+    };
+    waitThread.Start();
+}
+
 app.Run();
 return 0;

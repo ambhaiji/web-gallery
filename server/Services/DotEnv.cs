@@ -20,11 +20,12 @@ public static class DotEnv
             return null;
 
         var fileName = string.IsNullOrWhiteSpace(selector) ? ".env" : selector.Trim();
-        var candidates = new[]
-        {
-            Path.Combine(Directory.GetCurrentDirectory(), fileName),
-            Path.Combine(AppContext.BaseDirectory, fileName),
-        };
+        var dataDir = Environment.GetEnvironmentVariable("WEBGALLERY_DATA_DIR");
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(dataDir))
+            candidates.Add(Path.Combine(dataDir.Trim(), fileName));
+        candidates.Add(Path.Combine(Directory.GetCurrentDirectory(), fileName));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, fileName));
 
         var file = candidates.FirstOrDefault(File.Exists);
         if (file is null) return null;
