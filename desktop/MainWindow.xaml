@@ -33,7 +33,7 @@
             SelectionChanged="NavView_SelectionChanged">
 
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview" IsSelected="True">
+                <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE80F;" />
                     </NavigationViewItem.Icon>
@@ -115,7 +115,7 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -150,7 +150,7 @@
                                     <ToggleSwitch x:Name="StartWithWindowsSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="StartWithWindowsSwitch_Toggled" />
                                 </Grid>
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -164,7 +164,7 @@
                                     <ToggleSwitch x:Name="AutoStartServerSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="AutoStartServerSwitch_Toggled" />
                                 </Grid>
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -286,7 +286,7 @@
                                     <ToggleSwitch x:Name="HttpsSwitch" Grid.Column="1" OnContent="On" OffContent="Off" MinWidth="0" Toggled="EnvField_Changed" />
                                 </Grid>
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
@@ -306,7 +306,7 @@
 
                                 <TextBox x:Name="BindCustomBox" Header="Custom Bind Address" PlaceholderText="e.g. 192.168.1.101" Visibility="Collapsed" TextChanged="EnvText_Changed" />
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
@@ -493,7 +493,7 @@
                                     <NumberBox x:Name="ThumbCountBox" Grid.Column="2" Minimum="1" Maximum="64" SpinButtonPlacementMode="Compact" VerticalAlignment="Center" ValueChanged="EnvNumber_Changed" />
                                 </Grid>
 
-                                <MenuFlyoutSeparator />
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                                 <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>

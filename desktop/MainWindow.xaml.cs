@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly AdminPrefs _prefs;
 
     private EnvConfig _config;
-    private bool _loading;
+    private bool _loading = true;
     private bool _dirty;
     private bool _updatingMasterSwitch;
     private bool _forceExit;
@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(bool startMinimized)
     {
         InitializeComponent();
+        NavView.SelectedItem = NavOverview;
 
         _hwnd = WindowNative.GetWindowHandle(this);
         TryConfigureWindowChrome();
@@ -147,6 +148,7 @@ public sealed partial class MainWindow : Window
     // -------------------------------------------------------------------------
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        if (PageOverview is null) return;
         var tag = (args.SelectedItemContainer?.Tag as string) ?? "overview";
         PageOverview.Visibility = tag == "overview" ? Visibility.Visible : Visibility.Collapsed;
         PageAccess.Visibility = tag == "access" ? Visibility.Visible : Visibility.Collapsed;
